@@ -1150,6 +1150,12 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             mvs.sound.ym.reg_values(0, &[0x11])[0],
             mvs.sound.ym.reg_values(0, &[0x1b])[0]
         );
+        // The M1's NMI handler masks the command with 0x3F and jumps through a 16-bit table it builds at
+        // $FD25 in sound RAM, so this is the only way to name a command's handler.
+        println!(
+            "  M1 NMI command table $FD25..$FD45: {}",
+            mvs.sound.ram_debug(0xFD25, 0x20)
+        );
     }
     let st = mvs.sound.ym.stats;
     println!(
