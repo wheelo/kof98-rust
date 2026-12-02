@@ -68,6 +68,22 @@ Dates are the day the change landed in this tree. This project ships **no game d
 - CLI `run` prints an `irq state:` line (display control, pending lines, palette bank).
 
 ### Known gaps
+- **Sound: the M1 driver is alive but never programmes an instrument.** The path is now fully mapped: the
+  Z80 runs the cartridge M1 (not the BIOS sm1), the OPN-B timers latch, `DD/FD`-prefixed register opcodes
+  execute, and the NMI command handler at `$0066` dispatches by compare (`CP $03 → $0DC9`, `CP $01 → $0DBB`),
+  which restart execution at `$0FFE` / `$0E20`. `$FD25` is only a cache of received command bytes, not a
+  jump table.
+
+  `$0E20` is the driver's init: it clears state, writes a batch of YM registers through `$26AE` (port A:
+  `$04` address / `$05` data) and `$26C9` (port B: `$06`/`$07`), replies 1, then writes the bytes `$C3` at
+  `$FFFD` and jumps there — it **parks in an infinite `JP $FFFD`** on purpose. So the 148 FM register
+  writes measured in a whole run *are* that init; everything afterwards must happen in interrupts (YM timer
+  at `$0038`, command NMI at `$0066`).
+
+  Measured state on a 900-frame coin + start run: `$0066`, `$0E20` and `$0FFE` all reached; ADPCM-A/B get
+  61/67 key-ons; but ADPCM-A `$08-$0D` (level/pan) and ADPCM-B `$11`/`$1B` are never written, and pan 0 is
+  silent in ymfm too — so the mix stays at peak 0. The remaining gap is timer-IRQ servicing or the
+  sequencer reached from `$0038`, not the command path.
 - KOF '98: the attract sequence renders (title, `INSERT COIN`, the demo's `TIME 20` HUD), then the
   picture goes fully black and stays. Ruled out: sprite decode, scroll registers, IRQ2 (the game
   never enables it: `display_control=0x0000`), an empty palette half (`palette_bank=0`,
