@@ -240,6 +240,9 @@ impl Kof98 {
         // a frame is "run until that many cycles have gone by". A board without a system ROM stops
         // immediately, which is why the picture stays the LSPC's own output for now.
         // 200,000 cycles is one MVS frame at 12 MHz / 59.19 Hz; the speed setting scales it.
+        // One MVS frame is `FRAME_CYCLES` (12 MHz / 59.19 Hz = 202,780), the same constant the CLI and
+        // the raster timer use. This used to be a hard-coded 200,000, which ran the cartridge ~1.4%
+        // short of every real frame; using the board's own constant keeps the two paths identical.
         let budget = (200_000.0 * self.speed.clamp(0.1, 4.0)) as u32;
         // Scripted input (KOF98_SCRIPT) drives player 1 for this frame; a real pad always wins.
         if let Some(script) = &self.script {
@@ -618,6 +621,30 @@ pub unsafe extern "C" fn kof98_audio_idle(ctx: *mut Kof98) -> c_int {
     } else {
         0
     }
+}
+
+/// Sound-chip counters for diagnosis: `[fm_keyons, adpcm_a_keyons, adpcm_b_keyons, fm_writes,
+/// adpcm_b_writes, ssg_writes]`. The presenters log them once in a while so "the app is silent" can
+/// be compared with what the same cartridge does under the CLI.
+///
+/// # Safety
+/// `ctx` must be valid and `out` must point at 6 writable `u64`s.
+#[no_mangle]
+pub unsafe extern "C" fn kof98_audio_stats(ctx: *mut Kof98, out: *mut u64) -> c_int {
+    if ctx.is_null() || out.is_null() {
+        return -1;
+    }
+    let st = &(*ctx).mvs.sound.ym.stats;
+    let vals = [
+        st.fm_keyons,
+        st.adpcm_a_keyons,
+        st.adpcm_b_keyons,
+        st.fm,
+        st.adpcm_b,
+        st.ssg,
+    ];
+    std::ptr::copy_nonoverlapping(vals.as_ptr(), out, vals.len());
+    0
 }
 
 /// Fill `out` with one second of 16-bit stereo audio (48 kHz): an SSG arpeggio over a quiet

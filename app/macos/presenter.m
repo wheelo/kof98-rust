@@ -419,6 +419,7 @@ static NSString *configPath(void) {
     NSUInteger _toneFrames;
     NSUInteger _tonePos;
     uint64_t _pumpedFrames;
+    int _peakSinceLog;
 }
 
 - (void)startWithGame:(Kof98 *)game {
@@ -532,21 +533,23 @@ static NSString *configPath(void) {
     _writePos += frames;
     pthread_mutex_unlock(&_lock);
     _pumpedFrames += frames;
-    if (_pumpedFrames == frames) {
-        // One-shot proof that the path carries signal, not silence (the board's own mix can legitimately
-        // be silent — docs/AUDIO.md tracks the driver gap — so say which source this was).
-        double sum = 0;
-        for (NSUInteger i = 0; i < frames * 2; i++) sum += (double)slice[i] * slice[i];
-        fprintf(stderr, "kof98-rust: audio first slice: %s, rms %.1f\n",
-                _usingSelfTest ? "self-test" : "board", sqrt(sum / (frames * 2)));
+    // Track the interval peak: the board's mix is sparse (the CLI measures ~0.1% non-zero samples), so an
+    // RMS of one 811-sample slice is almost always 0 and says nothing.
+    for (NSUInteger i = 0; i < frames * 2; i++) {
+        int v = slice[i] < 0 ? -slice[i] : slice[i];
+        if (v > _peakSinceLog) _peakSinceLog = v;
     }
-    // Every ~2 s, say what the board is actually producing; "no sound" then has a number attached.
+    if (_pumpedFrames == frames) {
+        fprintf(stderr, "kof98-rust: audio first slice: %s, peak %d\n",
+                _usingSelfTest ? "self-test" : "board", _peakSinceLog);
+    }
+    // Every ~2 s, say the loudest sample since the last report: "no sound" then has a number attached,
+    // and a sparse one-off blip is visible instead of being averaged away.
     if (_pumpedFrames % (frames * 119) == 0) {
-        double sum = 0;
-        for (NSUInteger i = 0; i < frames * 2; i++) sum += (double)slice[i] * slice[i];
-        fprintf(stderr, "kof98-rust: audio %s rms %.1f at %.1f s\n",
+        fprintf(stderr, "kof98-rust: audio %s peak %d at %.1f s\n",
                 _usingSelfTest ? "self-test" : "board",
-                sqrt(sum / (frames * 2)), (double)_pumpedFrames / 48000.0);
+                _peakSinceLog, (double)_pumpedFrames / 48000.0);
+        _peakSinceLog = 0;
     }
 }
 
