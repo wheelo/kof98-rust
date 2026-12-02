@@ -430,6 +430,14 @@ impl Ym2610 {
     // ---------------------------------------------------------------- ADPCM-A
 
     fn write_adpcm_a(&mut self, reg: usize, value: u8) {
+        if std::env::var_os("KOF98_YM_TRACE").is_some() && (0x08..=0x0d).contains(&reg) {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n < 12 {
+                eprintln!("[ym] ADPCM-A level/pan ${reg:02x} = {value:#04x}");
+            }
+        }
         if reg == 0x00 {
             // Bit 7 set means "key off the masked channels", clear means "key on".
             let off = value & 0x80 != 0;
@@ -484,6 +492,9 @@ impl Ym2610 {
                 if n < 12 {
                     eprintln!("[ym] ADPCM-B control $10 = {value:#04x}");
                 }
+            }
+            if std::env::var_os("KOF98_YM_TRACE").is_some() && (reg == 0x01 || reg == 0x0b) {
+                eprintln!("[ym] ADPCM-B ${:02x} = {value:#04x}", reg + 0x10);
             }
             if value & 0x01 != 0 {
                 self.adpcm_b = AdpcmB::default();
