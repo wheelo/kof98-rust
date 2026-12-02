@@ -579,6 +579,47 @@ pub unsafe extern "C" fn kof98_frame_count(ctx: *mut Kof98) -> u64 {
     }
 }
 
+/// Fill `out` with `frames` stereo frames (48 kHz, 16-bit interleaved) of the **board's own** audio,
+/// rendered from the sound chip's current register state.
+///
+/// This is the live path: the caller renders one board frame's worth (~811 samples at 59.19 Hz) each
+/// time it advances the board, and hands it to the audio device. `kof98_audio_selftest` stays as the
+/// idle fallback (no system ROM, so the driver never runs).
+///
+/// # Safety
+/// `ctx` must be valid and `out` must point at `frames * 2` writable `i16`s.
+#[no_mangle]
+pub unsafe extern "C" fn kof98_audio_render(
+    ctx: *mut Kof98,
+    out: *mut i16,
+    frames: c_int,
+) -> c_int {
+    if ctx.is_null() || out.is_null() || frames <= 0 {
+        return -1;
+    }
+    let state = &mut *ctx;
+    let pcm = state.mvs.render_audio(&state.set, frames as usize);
+    let n = pcm.len().min(frames as usize * 2);
+    std::ptr::copy_nonoverlapping(pcm.as_ptr(), out, n);
+    if n < frames as usize * 2 {
+        std::ptr::write_bytes(out.add(n), 0, frames as usize * 2 - n);
+    }
+    0
+}
+
+/// 1 when the board cannot execute the cartridge (no system ROM), so the presenter should play the
+/// audio self-test instead of the live path.
+#[no_mangle]
+pub unsafe extern "C" fn kof98_audio_idle(ctx: *mut Kof98) -> c_int {
+    if ctx.is_null() {
+        1
+    } else if (*ctx).idle_reason.is_some() {
+        1
+    } else {
+        0
+    }
+}
+
 /// Fill `out` with one second of 16-bit stereo audio (48 kHz): an SSG arpeggio over a quiet
 /// ADPCM-A bed from the cartridge. This is the audio self-test the presenters loop while the board
 /// is idle, so a machine without a system ROM still proves the whole sound path works.

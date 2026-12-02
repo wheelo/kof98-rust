@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <pthread.h>
 
 // ---------------------------------------------------------------- Rust ABI (src/capi.rs)
 typedef struct Kof98 Kof98;
@@ -32,6 +33,8 @@ void kof98_set_pad(Kof98 *ctx, uint16_t bits);
 uint64_t kof98_frame_count(Kof98 *ctx);
 int kof98_audio_second(Kof98 *ctx, int16_t *out);
 int kof98_audio_selftest(Kof98 *ctx, int16_t *out);
+int kof98_audio_render(Kof98 *ctx, int16_t *out, int frames);
+int kof98_audio_idle(Kof98 *ctx);
 const char *kof98_idle_reason(Kof98 *ctx);
 void kof98_set_speed(Kof98 *ctx, float speed);
 float kof98_speed(Kof98 *ctx);
@@ -386,52 +389,157 @@ static NSString *configPath(void) {
 // sound path (chip -> mixer -> 48 kHz stereo -> CoreAudio) is audible end to end instead of silent.
 @interface KofAudio : NSObject
 @property(nonatomic, strong) AVAudioEngine *engine;
-@property(nonatomic, strong) AVAudioPlayerNode *player;
-@property(nonatomic, strong) AVAudioPCMBuffer *buffer;
+@property(nonatomic, strong) AVAudioSourceNode *source;
 @property(nonatomic, assign) Kof98 *game;
+@property(nonatomic, assign) BOOL usingSelfTest;
 - (void)startWithGame:(Kof98 *)game;
+/// Push one board frame's worth of audio. Called from the presenter's own frame tick; renders the live
+/// board when the cartridge is running, and the self-test tone while the board is idle.
+- (void)pump;
 - (void)stop;
 @end
 
-@implementation KofAudio
+@implementation KofAudio {
+    // Interleaved 48 kHz stereo, 16-bit, in a ring the render callback drains. The board is advanced on
+    // the main thread, so the producer side is single-threaded; a small mutex is enough and keeps the
+    // callback simple.
+    int16_t *_ring;
+    NSUInteger _ringFrames;      // capacity in frames
+    NSUInteger _writePos;        // frames written (monotonic)
+    NSUInteger _readPos;         // frames read (monotonic)
+    pthread_mutex_t _lock;
+    // The self-test tone, rendered once and looped while the board is idle.
+    int16_t *_tone;
+    NSUInteger _toneFrames;
+    NSUInteger _tonePos;
+    uint64_t _pumpedFrames;
+}
 
 - (void)startWithGame:(Kof98 *)game {
     _game = game;
-    const int frames = 48000;
-    NSMutableData *pcm = [NSMutableData dataWithLength:(NSUInteger)(frames * 2 * sizeof(int16_t))];
-    if (kof98_audio_selftest(game, (int16_t *)pcm.mutableBytes) != 0) {
+    pthread_mutex_init(&_lock, NULL);
+    _ringFrames = 48000;                       // 1 s of slack
+    _ring = calloc(_ringFrames * 2, sizeof(int16_t));
+    _toneFrames = 48000;
+    _tone = calloc(_toneFrames * 2, sizeof(int16_t));
+    if (!_ring || !_tone) {
+        fprintf(stderr, "kof98-rust: audio buffers could not be allocated\n");
+        return;
+    }
+    if (kof98_audio_selftest(game, _tone) != 0) {
         fprintf(stderr, "kof98-rust: audio self-test produced nothing\n");
         return;
     }
-    AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16
+    // The self-test is rendered at unity; the board's own mix is usually much quieter, so the tone is
+    // scaled down to its level to avoid a jarring jump when the cartridge starts making sound.
+    for (NSUInteger i = 0; i < _toneFrames * 2; i++) {
+        _tone[i] = (int16_t)(_tone[i] * 0.25f);
+    }
+
+    // float32 non-interleaved is what AVAudioEngine converts most reliably; int16 interleaved buffers
+    // through an AVAudioPlayerNode were the reason the app was silent.
+    AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
                                                             sampleRate:48000
                                                               channels:2
-                                                           interleaved:YES];
-    _buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:(AVAudioFrameCount)frames];
-    if (!_buffer) {
-        fprintf(stderr, "kof98-rust: could not allocate an audio buffer\n");
-        return;
-    }
-    _buffer.frameLength = (AVAudioFrameCount)frames;
-    memcpy(_buffer.int16ChannelData[0], pcm.bytes, pcm.length);
+                                                           interleaved:NO];
+    __block int16_t *ring = _ring;
+    __block NSUInteger ringFrames = _ringFrames;
+    KofAudio *audio = self;
+    _source = [[AVAudioSourceNode alloc] initWithFormat:format
+                                          renderBlock:^OSStatus(BOOL *isSilence,
+                                                                const AudioTimeStamp *timestamp,
+                                                                AVAudioFrameCount frameCount,
+                                                                AudioBufferList *output) {
+        float *left = (float *)output->mBuffers[0].mData;
+        float *right = output->mNumberBuffers > 1 ? (float *)output->mBuffers[1].mData : left;
+        NSUInteger produced = 0;
+        pthread_mutex_lock(&audio->_lock);
+        while (produced < frameCount && audio->_readPos < audio->_writePos) {
+            NSUInteger slot = audio->_readPos % ringFrames;
+            left[produced] = ring[slot * 2] / 32768.0f;
+            if (output->mNumberBuffers > 1) {
+                right[produced] = ring[slot * 2 + 1] / 32768.0f;
+            }
+            audio->_readPos++;
+            produced++;
+        }
+        pthread_mutex_unlock(&audio->_lock);
+        for (; produced < frameCount; produced++) {
+            left[produced] = 0.0f;
+            if (output->mNumberBuffers > 1) right[produced] = 0.0f;
+        }
+        *isSilence = NO;
+        return noErr;
+    }];
 
     _engine = [AVAudioEngine new];
-    _player = [AVAudioPlayerNode new];
-    [_engine attachNode:_player];
-    [_engine connect:_player to:_engine.mainMixerNode format:format];
+    [_engine attachNode:_source];
+    [_engine connect:_source to:_engine.mainMixerNode format:format];
+    _engine.mainMixerNode.outputVolume = 1.0f;
+    [_engine prepare];
     NSError *error = nil;
     if (![_engine startAndReturnError:&error]) {
         fprintf(stderr, "kof98-rust: audio engine: %s\n", error.localizedDescription.UTF8String);
         return;
     }
-    [_player scheduleBuffer:_buffer atTime:nil options:AVAudioPlayerNodeBufferLoops completionHandler:nil];
-    [_player play];
-    fprintf(stderr, "kof98-rust: audio self-test playing (48 kHz stereo)\n");
+    // Prime ~100 ms so the first callback does not starve.
+    for (int i = 0; i < 6; i++) [self pump];
+    AVAudioFormat *outFormat = [_engine.outputNode outputFormatForBus:0];
+    fprintf(stderr, "kof98-rust: audio out %.0f Hz, %u ch, engine running=%d\n",
+            outFormat.sampleRate, outFormat.channelCount, _engine.isRunning);
+}
+
+- (void)pump {
+    if (!_game || !_ring) return;
+    const NSUInteger frames = 811;              // 48000 / 59.19, one board frame
+    if (_writePos - _readPos + frames > _ringFrames) {
+        return;                                  // the device is behind; drop this slice rather than block
+    }
+    int16_t slice[811 * 2];
+    BOOL forceTone = 0;
+    const char *mode = getenv("KOF98_AUDIO");
+    if (mode && strcmp(mode, "selftest") == 0) forceTone = 1;
+    BOOL idle = forceTone || kof98_audio_idle(_game) != 0;
+    if (idle) {
+        for (NSUInteger i = 0; i < frames; i++) {
+            slice[i * 2] = _tone[_tonePos * 2];
+            slice[i * 2 + 1] = _tone[_tonePos * 2 + 1];
+            _tonePos = (_tonePos + 1) % _toneFrames;
+        }
+        if (!_usingSelfTest) {
+            _usingSelfTest = YES;
+            fprintf(stderr, "kof98-rust: audio: board idle, playing the self-test tone\n");
+        }
+    } else {
+        if (kof98_audio_render(_game, slice, (int)frames) != 0) return;
+        if (_usingSelfTest) {
+            _usingSelfTest = NO;
+            fprintf(stderr, "kof98-rust: audio: streaming the board's own output\n");
+        }
+    }
+    pthread_mutex_lock(&_lock);
+    for (NSUInteger i = 0; i < frames; i++) {
+        NSUInteger slot = (_writePos + i) % _ringFrames;
+        _ring[slot * 2] = slice[i * 2];
+        _ring[slot * 2 + 1] = slice[i * 2 + 1];
+    }
+    _writePos += frames;
+    pthread_mutex_unlock(&_lock);
+    _pumpedFrames += frames;
+    if (_pumpedFrames == frames) {
+        // One-shot proof that the path carries signal, not silence (the board's own mix can legitimately
+        // be silent — docs/AUDIO.md tracks the driver gap — so say which source this was).
+        double sum = 0;
+        for (NSUInteger i = 0; i < frames * 2; i++) sum += (double)slice[i] * slice[i];
+        fprintf(stderr, "kof98-rust: audio first slice: %s, rms %.1f\n",
+                _usingSelfTest ? "self-test" : "board", sqrt(sum / (frames * 2)));
+    }
 }
 
 - (void)stop {
-    [_player stop];
     [_engine stop];
+    _engine = nil;
+    _source = nil;
 }
 
 @end
@@ -995,6 +1103,9 @@ static const NSInteger kConfigVersion = 2;
     }
     if (now >= _nextBoardFrame) {
         [_renderer uploadFrame];
+        // One board frame is 811 samples at 48 kHz; hand exactly that to the audio ring so the two
+        // clocks stay locked.
+        [_audio pump];
         _nextBoardFrame += 1.0 / kArcadeHz;
         // After a stall (window dragged, app suspended) do not try to catch up in a burst.
         if (now - _nextBoardFrame > 0.25) {

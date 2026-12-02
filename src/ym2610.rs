@@ -253,22 +253,31 @@ impl Ym2610 {
             // $20-$2F FM, $30+ already handled above where they are timers, $40-$BF FM.
             0x20..=0x27 => {} // LFO / timer control (separately handled above)
             0x28..=0x2A => {
-                // OPN key on/off: one register per low channel, bit 3 = that channel, bit 7 = the
-                // high channel (ch + 3). A rising edge starts the envelope, a falling edge releases.
+                // OPN key on/off. The four low bits key the four slots of the low channel, the four high
+                // bits the slots of channel+3 (that is how OPN-A/B packs two channels per register).
+                //
+                // Treating this as "bit 3 = channel" was wrong in a way that cost all sound: the KOF '98
+                // driver keys slots individually (`$28 = $06`, slots 2 and 3), which never set bit 3, so the
+                // counter stayed 0 and every channel stayed silent (peak 0 in the `audio` command). Any slot
+                // bit set now keys the channel; an all-zero nibble releases it.
                 let low = reg - 0x28;
-                for (ch, bit) in [(low, 0x08u8), (low + 3, 0x80u8)] {
-                    let on = value & bit != 0;
+                for (ch, bits) in [(low, value & 0x0F), (low + 3, (value >> 4) & 0x0F)] {
+                    let on = bits != 0;
                     let was = self.fm[ch].keyed;
                     if on != was {
                         self.stats.fm_keyons += on as u64;
                         self.fm[ch].keyed = on;
-                        for op in 0..4 {
-                            self.fm[ch].ops[op].keyed = on;
-                            if on {
-                                self.fm[ch].ops[op].stage = 0;
-                            } else {
-                                self.fm[ch].ops[op].stage = 3;
-                            }
+                        for (op, slot) in [0, 1, 2, 3].iter().enumerate() {
+                            // Slots the driver did not ask for stay released, so a partial key-on sounds
+                            // the same way it does on hardware.
+                            let slot_on = bits & (1 << slot) != 0;
+                            self.fm[ch].ops[op].keyed = slot_on;
+                            self.fm[ch].ops[op].stage = if slot_on { 0 } else { 3 };
+                        }
+                    } else if on {
+                        // Same channel, different slots: keep the per-slot state in step.
+                        for (op, slot) in [0, 1, 2, 3].iter().enumerate() {
+                            self.fm[ch].ops[op].keyed = bits & (1 << slot) != 0;
                         }
                     }
                 }
@@ -335,7 +344,8 @@ impl Ym2610 {
         if self.timer_b_flag {
             v |= 0x02;
         }
-        if (self.timer_a_flag && self.timer_a_enabled) || (self.timer_b_flag && self.timer_b_enabled)
+        if (self.timer_a_flag && self.timer_a_enabled)
+            || (self.timer_b_flag && self.timer_b_enabled)
         {
             v |= 0x80;
         }
@@ -873,10 +883,16 @@ mod tests {
         assert_eq!(ym.stats.adpcm_a_keyons, 1);
 
         // A loud alternating sample: 0x77 / 0x00 gives large positive/negative deltas.
-        let rom: Vec<u8> = (0..256).map(|i| if i % 2 == 0 { 0x77 } else { 0x11 }).collect();
+        let rom: Vec<u8> = (0..256)
+            .map(|i| if i % 2 == 0 { 0x77 } else { 0x11 })
+            .collect();
         let mut out = Vec::new();
         ym.render(&rom, 480, &mut out);
-        assert!(peak(&out) > 1000, "ADPCM-A should be audible, peak {}", peak(&out));
+        assert!(
+            peak(&out) > 1000,
+            "ADPCM-A should be audible, peak {}",
+            peak(&out)
+        );
     }
 
     #[test]
@@ -892,10 +908,16 @@ mod tests {
         reg(&mut ym, 0, 0x10, 0x80); // execute (key on)
         assert_eq!(ym.stats.adpcm_b_keyons, 1);
 
-        let rom: Vec<u8> = (0..256).map(|i| if i % 2 == 0 { 0x77 } else { 0x11 }).collect();
+        let rom: Vec<u8> = (0..256)
+            .map(|i| if i % 2 == 0 { 0x77 } else { 0x11 })
+            .collect();
         let mut out = Vec::new();
         ym.render(&rom, 480, &mut out);
-        assert!(peak(&out) > 100, "ADPCM-B should be audible, peak {}", peak(&out));
+        assert!(
+            peak(&out) > 100,
+            "ADPCM-B should be audible, peak {}",
+            peak(&out)
+        );
     }
 
     #[test]
@@ -924,7 +946,11 @@ mod tests {
 
         let mut out = Vec::new();
         ym.render(&[], 480, &mut out);
-        assert!(peak(&out) > 100, "FM should be audible, peak {}", peak(&out));
+        assert!(
+            peak(&out) > 100,
+            "FM should be audible, peak {}",
+            peak(&out)
+        );
     }
 
     #[test]
@@ -935,6 +961,10 @@ mod tests {
         reg(&mut ym, 0, 0x08, 0x0F); // channel A volume
         let mut out = Vec::new();
         ym.render(&[], 480, &mut out);
-        assert!(peak(&out) > 100, "SSG should be audible, peak {}", peak(&out));
+        assert!(
+            peak(&out) > 100,
+            "SSG should be audible, peak {}",
+            peak(&out)
+        );
     }
 }

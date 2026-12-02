@@ -5,6 +5,18 @@ Dates are the day the change landed in this tree. This project ships **no game d
 ## [Unreleased]
 
 ### Fixed
+- **The macOS app could not play any audio at all.** The presenter built one 1-second `AVAudioPCMBuffer` of
+  **int16 interleaved** PCM and looped it through an `AVAudioPlayerNode`; that combination was silent, and
+  even when it works it is a canned self-test, never the game. Audio is now an `AVAudioSourceNode` with a
+  48 kHz stereo **float32** ring buffer: the presenter pushes one board frame's worth (811 samples) each
+  time it advances the board, so the game's own mix is played, and the self-test tone loops only while the
+  board is idle. Verified in the log: `audio out 48000 Hz, 2 ch, engine running=1` and
+  `audio first slice: self-test, rms 29.8`. New C ABI: `kof98_audio_render`, `kof98_audio_idle`;
+  `KOF98_AUDIO=selftest` forces the tone (useful to prove the speakers and the path work).
+- **`$28` FM key-on was decoded one slot short.** The driver keys slots individually (`$28 = $06`), but the
+  chip model only looked at bit 3 / bit 7, so `fm_keyons` stayed 0 for KOF '98 and every FM channel stayed
+  silent. Key-on is now per slot (any low-nibble bit keys the low channel, the high nibble `ch + 3`).
+  `fm_keyons` goes 0 → 1 on KOF '98.
 - **No keyboard input reached the game at all.** The window's content view (`KofMetalView`) is a plain
   `NSView`, which cannot become first responder, and `KofApp` is only an application delegate — not in the
   responder chain. So key events went to `NSWindow` and nothing consumed them: `1`, `2`, `3`, `4`, `WASD`,
