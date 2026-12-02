@@ -1,0 +1,662 @@
+# portable-kof98
+
+> **A readable Neo Geo MVS board model in Rust, with a native macOS/iOS 4K presentation pipeline.**
+> No game data is shipped: you bring your own cartridge ROM and system ROM.
+
+**The King of Fighters '98, rebuilt in Rust — and brought from a 320×224 arcade raster to a 4K
+picture.**
+
+This is a from-scratch rewrite, in Rust, of the Neo Geo board model that runs KOF '98: a 68000
+interpreter, the MVS memory map, the LSPC video chip, the YM2610's sample playback, and a
+presentation pipeline whose whole job is to turn 71,680 arcade pixels into 8,294,400 modern ones
+without turning pixel art into mush.
+
+No dependencies, no C, no build scripts: `cargo build --offline` works on a clean machine, and
+every line that touches ROM data or pixels is in this repository.
+
+| 想了解 | 去哪看 |
+|---|---|
+| 快速构建与使用 | 下面的 [Build and use](#build-and-use) |
+| 需要 ROM / BIOS 吗（怎么做） | [`docs/ROMS-AND-BIOS.md`](docs/ROMS-AND-BIOS.md) |
+| 代码分层、一帧的数据流、C ABI | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| 价值 / 定位 / 与 MAME、FBNeo、ACA 的对比 | [`docs/VALUE.md`](docs/VALUE.md) |
+| BIOS 启动逐阶段说明 | [`docs/BIOS-BOOT.md`](docs/BIOS-BOOT.md) |
+| 4K 管线细节 | [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md) |
+| 音频（YM2610）现状 | [`docs/AUDIO.md`](docs/AUDIO.md) |
+| HD 图集（替换美术资产） | [`docs/HD-ATLAS.md`](docs/HD-ATLAS.md) |
+| 拆成两个 GitHub 仓库并推送 | [`docs/PUBLISHING.md`](docs/PUBLISHING.md) |
+| GitHub 仓库设置清单（描述/topics/分支保护/Release/合规） | [`docs/GITHUB-SETUP.md`](docs/GITHUB-SETUP.md) |
+| 变更记录 | [`CHANGELOG.md`](CHANGELOG.md) |
+| 贡献指南（不改游戏数据、证据要求） | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+
+> **Status: a working foundation, not a finished emulator.** The board, the CPU and the whole
+> 4K pipeline are real and unit-tested; the pieces still missing to *play* are listed honestly in
+> [Status](#status). Nothing here pretends to work that does not.
+
+![Nearest (left) vs Lanczos-3 (right), 4× zoom](docs/compare-nearest-vs-lanczos3.png)
+
+---
+
+## The picture: how an arcade cabinet becomes 4K
+
+The arcade picture is **320 × 224**. That is not a limitation of the original art — it is the
+LSPC's output raster — but on a 65-inch 4K panel each source pixel would become a **12 × 9.6**
+block if you simply scaled it up. Naive ports do exactly that, and the result looks like a
+pixel-art wallpaper stretched over a wall.
+
+Four things, in order, turn that into a modern picture. The full derivation, with the sampling
+maths and the filter kernels, is in [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md).
+
+1. **The native picture is kept exactly as the hardware makes it.** `src/video.rs` renders 320×224
+   from VRAM, the palette and the cartridge's tile ROMs. Nothing in the renderer knows that 4K
+   exists: no filtering, no scaling, no "HD" anything. This matters because *every* quality
+   decision downstream then has a reference to be judged against, and because the same picture can
+   later be shown at 1080p, 4K or on a 720p handheld without touching the graphics the game draws.
+
+2. **Resampling happens in linear light.** This is the single biggest difference between a good
+   upscale and the washed-out one it replaces. sRGB bytes are not light: 128 is about **21%** of
+   white, not 50%. Interpolating bytes directly darkens every edge and shifts the hue of every
+   gradient. `src/upscale.rs` converts sRGB → linear, resamples there, and converts back, so a
+   black-to-white ramp stays perceptually even (the midpoint lands at sRGB **188**, which is what
+   the eye expects).
+
+3. **The filter is chosen for pixel art, not for photographs.** Four are provided:
+
+   | Filter | Kernel | What it is for |
+   |---|---|---|
+   | `nearest` | box | the literal arcade look; the reference every other filter is judged against |
+   | `bilinear` | triangle, 2×2 | cheap smoothing; keeps colours, softens silhouettes |
+   | `lanczos3` | windowed sinc, 6×6, separable | the reference-quality resampler; keeps sprite edges **and** the original dithering |
+   | `directional` | 4 taps, edge-aware | interpolation that runs *along* an edge instead of across it, so one-pixel HUD strokes stay strokes |
+
+   Lanczos-3 is separable and table-driven: the weights for each output column and row are
+   computed once, so a full 3840×2160 frame costs a few hundred milliseconds rather than minutes.
+
+4. **4K means 3840×2160 with the arcade aspect preserved.** 320×224 is 10:7; stretching it to 16:9
+   makes every character 23% wider. `Scaling::destination_rect` letterboxes instead: full 2160
+   rows, side bars, and the option to crop or stretch if a host wants that. The game's own art is
+   never distorted by default.
+
+The picture below is the cartridge's own FIX (text) tiles, read out of `s1.bin` and upscaled with
+Lanczos-3 — a check that the ROM decode and the 4K path agree:
+
+![Cartridge FIX tiles, 512 of them](docs/fix-tiles.png)
+
+### What this is *not*
+
+It is not "AI upscaling", and it is not a shader that invents detail. KOF '98's art is already
+drawn at the right shapes; the job of a 4K pipeline is to reproduce those shapes without aliasing,
+banding or chroma shift. Sharpening or hallucinating detail on top of 320×224 sprites destroys the
+original look, and this project deliberately does not do it.
+
+*Per-sprite* upscaling with the same classical filters is available today (`tiles --sprites`). A
+neural / AI sprite pipeline is written up as an **opt-in, offline** stage in the technical doc
+(`games/kof/ACA-NEOGEO-Mac-native-port.md`, section 12): it would super-resolve each 16×16 C-ROM
+tile once, keep the original sprite list and animation frames untouched, and require a per-frame
+review before it is enabled. It is off by default and changes nothing in the reference path.
+
+---
+
+## Status
+
+| Piece | State | Notes |
+|---|---|---|
+| ROM set loading + CRC-32 report | **works** | MAME `kof98` layout and the Arcade Archives repack (`p1.bin`, …) |
+| 68000 interpreter | **works, subset** | arithmetic/logic/MOVE/shift/branch/JSR/RTS/MOVEM/LEA/PEA/TRAP/STOP; unimplemented opcodes are *reported*, never guessed |
+| MVS memory map, banking, palette, VRAM | **works** | P1/P2 windows, work RAM, palette RAM, LSPC registers |
+| LSPC FIX layer | **works** | 8×8 4bpp tiles, palette banks |
+| LSPC sprites | **works, hardware-checked** | 16×16 tiles, 4×4 rectangles, flips, zoom. The C-ROM byte order (right half first, planes at `p[3],p[1],p[2],p[0]`) was taken from a working C implementation of the same chip and cross-checked pixel by pixel: **1,048,576 pixels over 4,096 tiles of the real sprite ROM, two independent decoders, zero disagreements** |
+| 4K upscaler (4 filters, linear light) | **works** | unit-tested for size, endpoints, gamma and weight normalisation |
+| YM2610 (SSG / FM / ADPCM-A / ADPCM-B) | **register-driven synth, works** | `src/ym2610.rs`: the real chip decode — SSG tones, 4-operator FM (6 channels, 8 algorithms, ADSR, TL, feedback, detune/multiple), ADPCM-A (6 channels, MSM5205-style nibble decoding from the sample ROM) and ADPCM-B (own pitch/limits/repeat). Proven by unit tests that key each source on and assert audible output. `portable-kof98 audio` renders what the board actually produces; today that is silence because the cartridge's driver never reaches its sequencer (see below) |
+| FM bit-exactness vs MAME | **not yet measured** | the FM is functional, not sample-exact: it uses a direct sine + dB envelope rather than the chip's log-sine/exp tables. `docs/AUDIO.md` describes the `ymfm` comparison that would quantify the gap |
+| Character palettes | **read from the cartridge** | `src/palettes.rs`: 14 KOF '98 / 8 KOF '97 palette addresses taken from the community tables (`games/KOF人物颜色数据`, `games/NEO人物颜色和人物色盘指向文件`) and **checked against the ROM bytes** — KYO's 15 words byte-exact, the other 13 checked for a sensible first word + not-all-black (`checked 14 KOF '98 palettes against the cartridge`). Colours are therefore calibrated by construction; at runtime the game itself writes palette RAM from `P2` |
+| Crash / diagnostics log | **works** | `KOF98_LOG` (apps set it to `Application Support/kof98-rust/log.txt`); panics are caught with a backtrace, and the first "board idle" reason is recorded once |
+| Running the game | **BIOS boots fully; coin + start reaches character select** | The encrypted P ROM is decrypted (`decrypt_kof98`) and a long chain of emulation bugs is fixed, so with a genuine `sp-s2.sp1` the BIOS passes *every* self-test, verifies the header and **jumps into the cartridge**. Its anti-piracy check passes now that the board has a **watchdog** (one reset during the delay loop, `$D00100` stays 0). The cartridge then runs its **attract mode** (FIX text, portraits, the KOF logo as sprites), and on KOF '97 an inserted coin + start runs into **MODE SELECT / character select** with the game's own text and art (`portable-kof97` README, pictures in `docs/`). Still open: a full match played through, FM sample-exactness vs MAME, and a frame-by-frame picture comparison. No game data or BIOS is shipped |
+| GPU presenter (Metal) | **works** | `gpu/filters.metal`, all four filters as shaders; `app/macos` builds and runs, both cartridges, repeated 20–90 s runs with no crashes |
+| GPU presenter (wgpu/WGSL) | **next** | the shaders are written to map 1:1 onto WGSL; the CPU path is the reference they are checked against |
+| iOS presenter | **built, needs signing** | `app/ios` (UIKit + CAMetalLayer + 120 Hz display link + touch stick) |
+
+The ROM set is **not** included and never will be. `verify` prints the size and CRC-32 of every
+part, which is how you can state which cartridge you are running without shipping its data.
+
+**What a ROM is, and why it is required.** A ROM here is the cartridge's own data image — program
+(`P1`/`P2`), sprites (`C1..C8`), the FIX text tiles (`S1`), ADPCM samples (`V1..V4`), the Z80 sound
+program (`M1`) — plus the system ROM (BIOS). This project is not a re-drawing of the game; it is a
+Rust model of the MVS board that **executes your own cartridge**: it needs the real bytes to decode
+real code, tiles, palettes and samples. `.roms-local/` is a private, git-ignored cache (`p1.bin` =
+P1+P2, `c1.bin`, `s1.bin`, `v1.bin`, `m1.bin`) used by the unit tests and offline tools; at runtime you
+point it at **your** directory with `--roms` / `KOF98_ROMS` / the app's `Application Support` folder.
+
+**Does a ROM guarantee a 4K picture?** Decoding and upscaling do: a *matching* set (sizes/CRC check
+out) is decoded to the true 320x224 frame and scaled to 3840x2160 in linear light, deterministically.
+But “4K works” is not “the game plays yet”: the 4K path filters a *composed* frame, and the game has
+to run far enough to compose one. It currently stops in its early init (see below), so `tiles`/`compare`
+show 4K cartridge art, not live gameplay. See `games/kof/BIOS-BOOT.md` for the full boot walk-through.
+
+## 4K at 120 fps: measured, not claimed
+
+`portable-kof98 bench` renders real cartridge art at 3840x2160 and reports the frame time. On a
+14-core Apple-silicon laptop, release build, **CPU reference path** (14 workers):
+
+| Filter | 4K frame | fps | share of an 8.33 ms frame |
+|---|---|---|---|
+| `nearest` | 2.3 ms | ≈440 | 27% |
+| `bilinear` | 5.1 ms | ≈195 | 62% |
+| `lanczos3` | 7.6 ms | ≈132 | 91% |
+| `directional` | 7.0 ms | ≈143 | 84% |
+
+All four hold **4K120** without a GPU; at 1080p the same filters run at 1656 / 691 / 435 / 501 fps.
+
+Both cartridges measured, each on its own MAME set with `selftest --require-4k120` (28/28 on both):
+
+| Filter | KOF '98 (median) | KOF '97 (median) |
+|---|---|---|
+| `nearest` | 2.3 ms / 440 fps | 2.28 ms / 439 fps |
+| `bilinear` | 5.1 ms / 195 fps | 5.21 ms / 192 fps |
+| `lanczos3` | 7.6 ms / 132 fps | 7.35 ms / 136 fps |
+| `directional` | 7.0 ms / 143 fps | 7.06 ms / 142 fps |
+The GPU presenter runs the same four filters as Metal shaders with more headroom still. Reproduction:
+
+```sh
+portable-kof98 bench . --frames 120                 # 4K, every filter
+portable-kof98 bench . --frames 120 --threads 1     # the same on one core (for scaling numbers)
+portable-kof98 selftest . --report report/          # 24 checks: ROM, audio, 4K geometry
+portable-kof98 selftest . --require-4k120           # 28 checks: the four frame-budget gates too
+```
+
+## Controls
+
+Keyboard defaults follow the arcade panel the ACA build documents. Rebind any of them in
+**Settings… (⌘,)**; the combos/aliases below are fixed.
+
+| Key | Action | MVS |
+|---|---|---|
+| `W` `A` `S` `D` | up / left / down / right | joystick |
+| `U` `I` `O` `P` | A / B / C / D | light punch / light kick / heavy punch / heavy kick |
+| `8` | A+B+C | (fixed combo) |
+| `9` | A+B+C+D | (fixed combo) |
+| `2` | Coin | add credit |
+| `3` | Start | 1P start |
+| `=` (and keypad `+`) | Menu + | front-end "+" |
+| `-` (and `4`, keypad `-`, `Esc`) | Menu − | front-end "−" / options |
+| `1` | **show / hide the info panel** | — |
+
+The `1` panel is a semi-transparent AppKit overlay above the Metal layer: FPS (board rate, 59.19 Hz), drawable size, filter,
+run speed, frame count and the hotkey list. It costs nothing while hidden and needs no GPU work.
+`KOF98_HUD=1` starts it visible; `KOF98_SHOT_UI=<png>` writes the window's view tree (panel included)
+to a PNG without a screen-recording permission — that is how the panel is checked in CI-ish runs.
+
+**Game controllers**: any pad macOS exposes through GameController works — Switch Pro Controller,
+Joy-Cons, Xbox / DualSense, MFi. Mapping: d-pad or left stick → directions (stick past half),
+A/B/X/Y → A/B/C/D, Menu (Switch `+`) → front-end `+`, Options (Switch `-`) → front-end `−`,
+L1/R1 → coin/start, Home → coin+start. Wireless discovery starts with the app.
+
+## Apps: `kof98-rust` on macOS and iOS
+
+The apps are thin presenters around the same Rust board (`src/capi.rs`): Rust produces the arcade's
+native 320x224 RGBA frame, the GPU does the 4K filtering with the shaders in `gpu/filters.metal`,
+and the platform owns the window.
+
+**macOS** — `app/macos` (AppKit + CAMetalLayer + CADisplayLink up to 120 Hz, Metal shaders, key
+bindings and presentation settings):
+
+```sh
+app/macos/build.sh                       # -> dist/macos/kof98-rust.app
+open dist/macos/kof98-rust.app           # uses ~/Library/Application Support/kof98-rust/roms
+dist/macos/kof98-rust.app/Contents/MacOS/kof98-rust /path/to/roms   # or pass it explicitly
+```
+
+The same app runs **KOF '97** too: point it at a '97 set and it loads that cartridge (the board is
+the same; only the cartridge sizes differ).
+
+Its **Settings… (⌘,)** window holds the things the arcade menu does not: *edge smoothness* (the four
+filters), *linear-light filtering* on/off, **run speed** (0.5x / 1.0x = the arcade's 59.19 Hz /
+1.5x / 2.0x), and the **key bindings** (press a key per action). Bindings persist to
+`~/Library/Application Support/kof98-rust/config.json`.
+
+> The file is **versioned**: `{"version": 2, "bindings": {…}, "filter": 2, "linear_light": true}`.
+> A file from an older build (the previous J/K/U/I + Return/Tab scheme) is **ignored** and rewritten, so
+> upgrading never leaves you with dead keys — that was a real bug: the stored bindings overrode the new
+> defaults and `2` (coin) / `3` (start) did nothing.
+
+**iOS** — `app/ios` (UIKit + CAMetalLayer + a 120 Hz CADisplayLink, the same Metal shaders, and the
+stick tuned in the C port: an outer ring with a solid knob a third of its size):
+
+```sh
+app/ios/build.sh                          # -> dist/ios/kof98-rust.app  (needs your signing team)
+```
+
+The iOS bundle must be signed with your own team and pointed at a ROM directory through the files
+app; the build script takes `TEAM=<id>` and `BUNDLE_ID=<id>` from the environment.
+
+## Test discipline
+
+### Reading the 4K120 gate on a busy machine
+
+`--require-4k120` measures the machine **as it is at that moment**: the four checks take the best of
+five frames, but a saturated machine (a big Xcode/Link build, a Kotlin/Native compile, a video call)
+can still drop every filter far below 120 fps — a run during a busy build reported 46-98 fps where an
+idle machine gives 143-482 fps. That is the gate doing its job, not a regression.
+
+Before treating a failure as one, check:
+
+```sh
+ps -Ao pid,pcpu,comm | sort -k2 -rn | head    # is something else using the machine?
+sleep 30 && portable-kof98 selftest <roms> --require-4k120   # re-run when it is quiet
+portable-kof98 bench <roms> --frames 100      # median AND best, so load is visible
+```
+
+The plain `selftest` (24 correctness checks) is load-independent and is the one to trust in CI; the
+frame budget is a capability measurement that belongs on an otherwise idle machine.
+
+`cargo test` is deterministic (29 unit tests: CPU flags and addressing modes, tile decoding, the
+gamma-correct resampler, palette/bus behaviour, PNG/WAV writers). `selftest` splits correctness
+from speed on purpose: the 24 correctness checks (ROM part sizes, ADPCM-A level and headroom, 4K
+dimensions, letterbox geometry, black bars) are always gates, while the four frame-budget lines are
+**informational** unless `--require-4k120` is passed — a busy machine would otherwise measure the
+load and fail a test that has nothing to do with the load. The timing lines still report `best of 5`
+and the median, so a real regression is visible either way.
+
+Verified in this repository: 0 build warnings, 29/29 unit tests, 24/24 selftest under 4-way parallel
+load, 28/28 with `--require-4k120` on an idle machine (three consecutive runs), and the macOS app
+surviving 3 × 30 s + 90 s runs plus missing-ROM / corrupt-config / custom-config launches with an
+empty stderr.
+
+## What the apps show without a system ROM
+
+The board cannot execute KOF's program without a **system ROM (BIOS)**, which this project does not
+ship. Instead of a black window, the apps draw a **cartridge-art preview**: the cart's FIX layer
+(the game's own font — ASCII, kana and the team-name kanji are legible) over a band of sprite tiles,
+in the cart's **own character palettes**, upscaled to the window with the selected filter. The sound
+is an **audio self-test** (an SSG arpeggio over a quiet ADPCM-A bed from the same cartridge), so the
+whole path — chip, mixer, 48 kHz stereo, CoreAudio — is audible end to end.
+
+Both are labelled, not faked: the window title says `board idle (no system ROM)`, and the log
+records the exact instruction and address where execution stopped.
+
+## Real MAME sets work as-is
+
+A plain MAME set (a directory of `242-p1.bin`, `242-p2.bin`, … for '98; `232-*` for '97) is read
+directly, including the **system ROM files that sit beside it** (`sp-s2.sp1`, `sfix.sfix`, `000-lo.lo`):
+
+```sh
+portable-kof98 verify /path/to/kof98          # sizes + CRC-32 of every part
+portable-kof98 run    /path/to/kof98 --bios /path/to/kof98 --instructions 3000000 --shot frame.png
+```
+
+Four things had to be right for these sets to load, and each was wrong before:
+
+1. **The P ROM and the system ROM are byte-swapped** in every dump (`NEO-GEO` reads as `EN-OEG`, the
+   reset vector as `$C0000204` instead of `$00C00402`). `roms::swap_words` fixes them on load.
+2. **The fixed program bank is not always 1 MiB** — the KOF '98 set tested here has a 2 MiB `P1`, so
+   the bank base travels with the loaded set (`RomSet::p1_size`).
+3. **File extensions vary** (`242-p1.p1`, `242-p1.bin`, `242-p2.sp2`: same ROM), so parts are matched
+   by their core name.
+4. **KOF '97's last two sprite banks are half-sized** (8,8,8,8,4,4 MiB), not all 8 MiB.
+
+The CRCs the tool prints match the community reference tables exactly (`232-p1.p1` = `7DB81AD9`,
+`232-p2.sp2` = `158B23F6`, `242-p2.bin` = `980aba4c`), which is how the loader is checked without
+shipping any game data.
+
+## Booting the real board: your own system ROM
+
+The MVS starts in its **system ROM (BIOS)**, not in the cartridge, so the game cannot run without
+one. This project ships none; point it at your own copy:
+
+```sh
+# a directory of an extracted neogeo.zip, or a single BIOS image
+portable-kof98 run /path/to/kof98 --bios /path/to/neogeo/ --instructions 5000000
+# the apps: KOF98_BIOS=<dir|file>, or a `bios/` folder beside the ROMs
+KOF98_BIOS=/path/to/neogeo dist/macos/kof98-rust.app/Contents/MacOS/kof98-rust /path/to/kof98
+```
+
+The loader looks for `sp-s2.sp1`, `sp-s1.sp1`, `sp-e.sp1`, `sp-u2.sp1`, `bios.bin`, `neogeo.bin`
+and takes the text ROM (`sfix.sfx`, `sfix.bin`, `000-lo.lo`) when it is there. With a system ROM the
+board enters it at `$C00204` — the documented MVS entry point — instead of stopping.
+
+### The MVS memory map, as the reference implementation has it
+
+Getting the BIOS past its own checks needed the *real* decode, not a plausible one. These came from
+the working C implementation of the same board (`neogeorecomp/src/bus.c`, `io.c`):
+
+| Address | What it really is | What this model had |
+|---|---|---|
+| `$3A0000` | **system latch** (write-only): `(addr>>1)&7` = 1 SWPBIOS/SWPROM, 5 BRDFIX, 6 SRAMLOCK/UNLOCK, 7 PALBANK | palette RAM — so the BIOS's SRAMLOCK write landed in colour memory |
+| `$400000-$7FFFFF` | **palette RAM** (2 banks x 4096 words, bank selected by the latch) | not decoded at all |
+| `$D00000` | backup (memory-card) RAM, writable only while unlocked | not decoded |
+| `$300000` even / `$300081` / `$320001` / `$340000` / `$380001` | P1 · 1-slot status · coins+calendar bits · P2 · **MVS bit** | one `0xFFFF` for the whole window |
+| page 0 | cartridge bytes **with the BIOS vector table overlaid** (`$0-$7F`) | cartridge only |
+
+The `$380001` bit 7 matters most: it is how the BIOS decides it is on an MVS (coin-op) rather than an
+AES console, and the cartridge entry points are only called on the MVS path.
+
+### How far the real BIOS gets today
+
+**The encrypted P ROM is decrypted first.** MAME always runs `kof98_prot_device::decrypt_68k` on this
+set (`src/devices/bus/neogeo/prot_kof98.cpp`); the program is the *encrypted* 16 Mbit mask ROM, not
+plain code. Without it the board was executing the ciphertext (the region around `$800` was full of
+`$FFFF` fill), which is why earlier attempts went nowhere. `roms::decrypt_kof98` is a faithful port:
+it works on the byte-swapped 6 MiB image (P1 2 MiB + P2 4 MiB) and leaves the board's real 5 MiB
+program, a 1 MiB fixed bank plus a 4 MiB banked window. Covered by a unit test, and the header still
+reads `NEO-GEO` because the permutation starts at `$800`.
+
+The encrypted cart also carries the **protection latch**: writing `$0090` or `$00F0` to `$20AAAA`
+makes the `$100` header read back `$00C2/$00FD` or `$4E45/$4F2D` instead (`Mvs::protection`). It is
+only enabled for a set that arrived as a 2 MiB `P1` (the encrypted one); `242-pn1.p1` / KOF '97 are
+plain and keep their header.
+
+With that, a genuine `sp-s2.sp1` now resets through the BIOS vectors (`$C00402`) and gets **much**
+further. In order, the BIOS:
+
+1. resets, runs the **work-RAM** test (`$C1313E`, `$5555`/`$AAAA`/counter patterns) — passes;
+2. tests **backup RAM** (`$D00000`) and both **colour RAM** banks (`$400000`, banked via the system
+   latch) — pass;
+3. tests **video RAM** through the LSPC ports (`$C130AA`, `D4` = base `$0000`/`$8000`, `D5` =
+   count) — passes, so the VRAM address/modulo decode is right;
+4. clears the FIX plane with tile `$F020` and writes the boot text into `$7000..`;
+5. sets palette entries and raises VBlanks, draws the boot text into the FIX plane and then hands off
+   to the cartridge.
+
+It now passes **every** self-test and hands off to the cartridge. The chain of fixes, each located with an
+address/register and pinned by a test or a run:
+
+1. **Open-bus semantics (MAME `unmapped_r`).** A read of a write-only/unmapped address must return the
+   word at the CPU's *next-fetch* address (`space.read_word(m_maincpu->pc())`), not `$FF`. The BIOS reads
+   `$300001` at `$C11B70` and, if non-zero, skips `MOVEQ #8,D0` — with a hard `$FF` it sent the wrong
+   calendar command. `Mvs::open_bus` is now driven by `set_cpu_pc` on every fetch, so the calendar check
+   passes (command `8`, a 1-second time pulse).
+2. **`$380000` status byte is in the high lane.** `status_b` sat in the low byte, so `MOVE.b $380000` read
+   `$00` and the BIOS took its “memory card present” branch, then hung on the `$800000` write/read test.
+   Moving it to the high byte (MAME `PORT_BIT(0x8000/0x7000)`) makes it skip that test.
+3. **`Bcc.W/.L` base address.** The branch base was taken *after* the extension word (instruction+4); it
+   must be the extension-word address (instruction+2). Every word/long branch was 2 bytes off, so the
+   BIOS's `BNE.W` at `$C11C8A` landed mid-instruction and stopped on an illegal opcode. Fixed + tested.
+4. **Z80 `EX DE,HL` (`$EB`)** was missing — the driver's init loop uses it, so the Z80 stalled at `$0BF9`
+   and never answered.
+5. **Z80 `LD (HL),n` (`$36`)** was missing — the driver installs a RAM trampoline with it (`$0C2E`).
+6. **`$2FFFF0-$2FFFFF` is all bank-select** (MAME `write16smo`). KOF '98 writes the selector at
+   `$2FFFFE`; a decoder that stopped at `$2FFFF1` left the cart spinning at `$9C5A` waiting for the bank
+   to change. Widened, and an out-of-range selector wraps to bank 0.
+7. **BIOS window mirror** `$C00000-$CFFFFF` (MAME `mirror(0x0e0000)`). The cart reads `$C20010`; the old
+   decoder mapped only the first 128 KiB.
+
+With those, the Z80 replies `1`, the 68k sends three sound commands (`1/3/1`), and the **cartridge starts
+executing** (~48 M fixed-bank fetches, thousands of banked fetches).
+
+Further fixes, each verified (unit test + run):
+
+* **Interrupts are level-held and acked at `$3C000C`** (MAME `neogeo.cpp`): VBlank (IRQ1), display
+  position (IRQ2) and the power-on IRQ3 are level lines that stay asserted until the 68k writes
+  `$3C000C` (bit 0/1/2), and taking an interrupt raises the mask to its level. The old "one edge per
+  frame" pulse was lost whenever the mask was 7. `$3C0006` now carries the IRQ2 control bits and
+  `$3C0008`/`$3C000A` the display counter.
+* **NVRAM starts zeroed** (MAME's `saveram` is); it was `$FF`, which made `TST.w $D00100` take a wrong
+  branch.
+* **`ORI/ANDI/EORI #imm,SR` (and `#imm,CCR`) were not implemented** (the key fix). `ea_operand` treated
+  `mode7/reg4` as an *immediate operand*, so these both **left SR unchanged** *and* **ate two extra
+  bytes**, misaligning the stream. The cart masks with `ORI #$0700,SR` and unmasks with
+  `ANDI #$F8FF,SR`; with those broken it never unmasked and deadlocked at `$009FE6`. Fixing them
+  made the wait pass on its own — so the "`$10FD80` gate hand-off" was really this instruction bug.
+* **`ADDX`** was missing; the BIOS IRQ handler shifts with `ADDX.B D0,D0`.
+* **Three mirrors** were missing: work RAM `$100000-$1FFFFF`, backup RAM `$D00000-$DFFFFF`, and the
+  LSPC window `$3C0000-$3DFFFF` (the cart hits `$1159C2`, `$DE0002`, `$3D0002`).
+* **`MOVEM`'s direction bit was masked out** (the key bug behind the crash). The detection mask was
+  `0xFB80`, which clears bit 10 (`0x0400`, `48xx` store vs `4Cxx` load), so `MOVEM.L (A7)+,…`
+  (`0x4CDF`) was decoded as a *save* — writing registers over the stack and clobbering A4. That is
+  why a task handler left A4 at `$D08000` and the `$A302` dispatcher jumped to `$0`. Fixed by
+  comparing against `0xFF80`, with the round-trip test `movem_saves_and_restores_address_registers`.
+* **The DIP-switch byte at `$300001` read the open bus** (the key bug behind the SETUP menu). The
+  single-slot MVS puts the DIP switches there; all-off is `$FF` ("Setting Mode" off). Falling through
+  to the open bus made the BIOS sometimes see Setting Mode = On and enter its **SETUP menu** instead
+  of booting the cartridge. Returning `$FF` took cartridge fetches from 431k to **~8 M** and the game
+  now really runs (test `dip_switches_read_all_off_at_300001`).
+* **Z80 `INC (HL)` / `DEC (HL)` (`$34`/`$35`) were missing.** The `INC r`/`DEC r` lists deliberately
+  skip register 6 (memory), so those two opcodes fell through to "unimplemented". The cartridge's M1
+  has `LD HL,$FE37; INC (HL); OUT ($0C),A` at `$0097`, so the sound driver stopped the first time it
+  replied to a command.
+* **Z80 `ALU A,(HL)` read zero.** `$80..=$BF` went through `get_r(6)`, which by contract returns 0, so
+  `ADD A,(HL)` / `CP (HL)` / `SUB (HL)` silently computed with 0. It now reads memory, like the `IX`
+  forms already did.
+* **The board had no watchdog** (the root cause of the anti-piracy warning). Writing `$300001` is a
+  *kick*, and the board must reset 1,622,015 68k clocks later (MAME
+  `WATCHDOG_TIMER(...).set_time(attotime::from_ticks(3244030, NEOGEO_MASTER_CLOCK))`), keeping work RAM
+  and backup RAM. KOF '97 uses this as a protection check: it initialises the backup RAM, then sits in a
+  `MOVE.L #$30D40` delay loop and *expects* the reset; if it never comes the code runs on and writes
+  `$D00100=1`, the "check failed" marker, which is what makes the next boot task show
+  `THIS ROM CARTRIDGE IS FOR USE WITH ORIGINAL SNK BOARDS ONLY` and halt feeding the watchdog.
+* **`$3C0006` was wrong on both sides.** Its *read* is the **vertical counter** (`AAAA AAAA A??? BCCC`,
+  MAME `get_video_control`), and its *write* is the video-control register — which used to clobber
+  `vram_addr`, so every VRAM write after a video-control write landed at the wrong address.
+* **The palette bank polarity was inverted** (MAME `set_palette_bank`: `state ? 0x1000 : 0`) and the
+  LSPC always reads the *selected* half. The renderer now takes `Mvs::visible_palette()`; with the
+  bank wrong, the game's colours landed in the half nothing read and every frame came out black.
+* **68k bit operations (`$08xx`) were rejected.** Bits 7..6 of that group encode the *operation*, not
+  a size, and the group-0 dispatcher decoded a size first — so `BSET #1,(A4)` (`$08D4`, hit at
+  `$A0132`) was reported as illegal.
+* **The sprite layer was reading a buffer that only MAME builds.** Sprites are addressed **directly**
+  by number: `$8000+n` is the zoom word, `$8200+n` the Y control (bits 15..7 = Y, 5..0 = height−1,
+  bit 6 = "continues the sprite to the right"), `$8400+n` the X control, and sprite `n`'s 32 tile
+  entries live at `n*0x40` (code at +0, attributes at +2). The `$8600`/`$8680` "lists" are MAME's
+  own `parse_sprites` output, not cartridge data — reading them made every field garbage, which is
+  why no sprite was ever drawn. Sprites are now drawn with the hardware's horizontal-zoom mask table,
+  the `000-lo.lo` vertical-zoom lookup and the 96-per-line limit.
+* **`MOVEP` was not implemented** (`$0xxx` with bit 8 set), and the group-0 dispatcher decoded its
+  operation bits as a size, so `MOVEP.L D0,(d16,A5)` at `$1FBE8` was reported as illegal. With it the
+  boot went from 143M to 400M instructions with no crash.
+
+With those the cartridge boots past the warning on its own: the boot takes exactly **one** watchdog
+reset, `$D00100` stays 0, and the game reaches its attract mode with sprites.
+
+**2026-12-02, two more real fixes here:** the card reads `$3C6704` during boot — the LSPC window
+**mirror** in MAME (`map(0x3c0000, 0x3c0007).mirror(0x01fff8)`). The board used to stop there
+(`stopped after 115118882 instructions: read 0x003c6704`); the read window is now `$3C0000-$3DFFFF`.
+Second: `capi::tick` treated `Mvs::unmapped` as sticky, so after one unmodelled read *every* later
+frame stopped after a single instruction and the window froze on one still image forever. It is now
+reported once and cleared (the board continues with the open-bus value; without a system ROM it still
+exits early).
+
+**Where it stops now:** the cartridge runs its **attract mode** (`INSERT COIN`, a demo match with its
+timer `TIME 20`, the character/ranking screen with **sprite portraits** and the KOF logo), and a
+scripted coin + START is accepted — the game goes on to **MODE SELECT** (`ADVANCED` / `EXTRA`). The
+sprites' **auto-animation** is implemented too (`$3C0006`: speed, disable bit, counter substituted into
+tile codes; KOF '97 runs it at speed 8), though the attract/menu screens happen not to use it. What is
+still missing: the sound driver never starts playing (`docs/AUDIO.md` says exactly what is missing), and there is no
+MAME frame-by-frame comparison yet.
+
+**2026-12-02, state of KOF '98 in the presenter:** the app renders the *attract* sequence — the title
+screen, the `INSERT COIN` screen with the arm sprite, and the demo match's HUD (`TIME 20`). It then
+goes **fully black and stays** (measured at 40 s and 50 s: only `#000000` and the DAC-black `#040404`,
+434 distinct colours, `TIME`/`20` gone). Investigated so far, all ruled out:
+
+| 假设 | 证据 |
+|---|---|
+| 精灵解码/缩放错 | attract 的手臂精灵与肖像都正常，说明 sprite 路径是好的 |
+| 滚动寄存器错 | NeoGeo **没有**全局滚动（精灵坐标是绝对的）；`$3C0010/$3C0012` 在本模型里也从未被写 |
+| 光栅中断（IRQ2）没触发 | `irq state: display_control=0x0000` —— 游戏**没有**启用 IRQ2 |
+| 调色板选到空的一半 | `palette_bank=0`，`palette 3454/16384 entries set` |
+| 板子还在推进 | 235M 周期后 VRAM 20347 words、sprite anim counter 7，说明 68k 并没停 |
+| 精灵被游戏清空 | 该帧 `x-ctl` 全为 `0xbe00`（x=380）、`y-ctl` 全 0 —— **全部精灵被放到屏幕外**，是「游戏自己把精灵列表清空」的形态 |
+
+所以不是渲染层丢弃了精灵，而是**游戏在这之后不再提交精灵**（进入黑场后没有继续推进演出）。下一步应从
+「黑场之后游戏在等什么」入手：对比同一时刻 68k 的 PC 是否停在某个自旋（`TOTK_DUMP_AFTER` 的线程栈 +
+`hletrace`），以及声音侧是否有一个「驱动就绪」握手没回（`docs/AUDIO.md` 已记录 FM/ADPCM 的缺口）。
+
+Earlier bugs found on the way there:
+
+* **The calendar's byte writes were dropped.** The BIOS bit-bangs the uPD4990A with `MOVE.b Dn,$380051`
+  — a byte write at an *odd* address. `write8` forwarded it to `write16($380050)`, where no arm
+  matched (the old arm was `$380051`, an odd address a word write never uses), so **every RTC command
+  was silently lost** (`rtc_writes` was empty). Now `$380050..$380051` in `write8` routes the byte to
+  the calendar, as MAME's `io_control_w` case `0x28` does. There were only two RTC commands in the
+  whole boot before this fix (`$F`, `$7`); nothing was reaching the chip.
+* **`$2FFFF0` banking now wraps like `write_banksel`:** a selector past the last 1 MiB bank maps to
+  bank 0 instead of reading zeroes.
+* **The FIX plane is at VRAM `$7000` and is column-major** (`col * 32 + row`), and **the LSPC address
+  register counts words, not bytes** — two earlier fixes that the screen clear at `$7000..$74FF` with
+  tile `$020` now confirms.
+
+Modeled, each found by comparing with the working C implementation: system latch, palette at
+`$400000`, backup RAM, IO status words (including the MVS bit), the BIOS vector page, and a
+**uPD4990A calendar** (bit-banged data/clock/strobe protocol, command set and serial read-back).
+
+The Z80 sound board runs the BIOS `sm1.sm1` and the cartridge `M1`; the 68k↔Z80 command/reply latches
+are wired, and with the two Z80 opcodes above fixed the driver runs the whole boot (7-9 commands sent,
+~4.6 billion Z80 clocks), which is what lets the BIOS get as far as it does.
+
+Found while wiring this up: **the bus was not masking addresses to 24 bits.** `$C0000204` (a 32-bit
+value with junk in the top byte) has to reach the same byte as `$00C00204` on hardware; without the
+mask the BIOS window was never decoded, which is also why the very first boot attempt "stopped at
+0xC0000204". Fixed in `src/bus.rs` and covered by a test.
+
+## Diagnosing the picture: `KOF98_SHOT`
+
+A window that stays black tells you nothing about *why*. The macOS app therefore has a screenshot
+that needs no screen-recording permission:
+
+```sh
+KOF98_SHOT=/tmp/frame.png dist/macos/kof98-rust.app/Contents/MacOS/kof98-rust /path/to/roms
+```
+
+it renders one frame through **the same encoder the window uses** into an offscreen texture, reads
+it back (after `synchronizeResource` — without that the read returns stale zeros) and writes a PNG.
+`KOF98_FILTER=0..3` selects the filter, which is how the four are compared from the command line.
+
+### Three bugs this found, all of which looked like "black window"
+
+1. **The Metal layer was never composited.** `view.layer = [CAMetalLayer layer]` followed by
+   `wantsLayer = YES` does not work: AppKit creates its own `NSViewBackingLayer` and the hand-made
+   layer is not the displayed one — every frame went into a layer nobody composited. Fixed by
+   hosting the `CAMetalLayer` as a **sublayer** of the view's backing layer.
+2. **The device was nil**, because that assignment left `view.layer` nil at the time it was read,
+   so the shader library failed to load and the renderer was never created. The app now refuses to
+   start with a clear message instead of showing an empty window.
+3. **The "is the board idle?" test counted near-black as lit.** With the palette still zero every
+   pixel is the DAC's black `(4,4,4)` — *non-zero*, so a byte-count heuristic decided the board had
+   drawn something and the cartridge-art fallback was never used. It now asks the board itself:
+   "has anything been written to VRAM?".
+
+## Windows
+
+`app/windows/` has the same split as the macOS host: Win32 + Direct3D 11, the four filters as HLSL
+(`gpu/filters.hlsl`, compiled at run time so no shader toolchain is needed), the same keys
+(`1..4` filters, `L` linear light, `F5..F8` run speed) and the same log location.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File app\windows\build.ps1 -Roms C:\path\to\kof98
+# -> dist\windows\kof98-rust\kof98-rust.exe  (with filters.hlsl beside it)
+```
+
+**Status: provided, not yet compiled.** This repository was written on macOS with no Windows
+toolchain, so `presenter.c` and the script have not been built. Known gap for parity: **audio output
+on Windows is not wired yet** (WASAPI); the Rust side already produces the samples
+(`kof98_audio_selftest`), so the remaining work is the loop. Everything else — 4K GPU upscaling,
+filters, speed, logging, the idle screen — mirrors macOS.
+
+## Documentation
+
+* [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md) — the 320x224 → 4K pipeline in detail.
+* [`docs/HD-ATLAS.md`](docs/HD-ATLAS.md) — **L3**: replacing cartridge tiles with higher-resolution
+  index maps, the `HDT1` container, the input-script format, and the per-frame review checklist.
+* [`docs/AUDIO.md`](docs/AUDIO.md) — the YM2610 model: register map, what is faithful to `ymfm` and
+  what is only functional, and why the board currently renders silence (the driver, not the chip).
+* [`docs/neogeo-colors-animation-shaders.md`](docs/neogeo-colors-animation-shaders.md) — **Neo Geo
+  colours** (the real DAC format, not 5:5:4), **character animation** (per-frame sprite lists,
+  SCB1–4, sticky, zoom tables, palette tricks), **shader design**, and what porting KOF XI (a PS2
+  title, different hardware) still needs.
+
+## Build and use
+
+```sh
+cargo build --release --offline          # the CLI
+cargo test --offline                     # the unit tests
+app/macos/build.sh                       # the macOS app (dist/macos/kof98-rust.app)
+
+# describe the set (sizes and CRC-32 of every part)
+./target/release/portable-kof98 verify /path/to/kof98
+
+# a 4K sheet of the cartridge's FIX tiles, Lanczos-3
+./target/release/portable-kof98 tiles /path/to/kof98 --out sheet-4k.png --tiles 1024
+
+# the same picture at 4× with nearest on the left and Lanczos-3 on the right
+./target/release/portable-kof98 compare /path/to/kof98 --out compare.png --tiles 128
+
+# the same, for the sprite ROM (validates the sprite decode)
+./target/release/portable-kof98 tiles /path/to/kof98 --out sprites.png --sprites
+
+# run the 68000 as far as the board model allows, and say why it stopped
+./target/release/portable-kof98 run /path/to/kof98 --instructions 300000
+
+# L3: a 4x nearest-neighbour tile atlas, then a per-frame silhouette review
+./target/release/portable-kof98 hd-atlas /path/to/kof98 --out hd.hdat --scale 4 --sprites
+./target/release/portable-kof98 hd-check /path/to/kof98 --bios /path/to/bios --atlas hd.hdat \
+    --frames 1200 --stride 50 --input scripts/review-demo.txt --out review.md
+
+```
+
+`<roms>` is a directory holding either layout:
+
+* **MAME `kof98`**: `242-p1.p1`, `242-p2.sp2`, `242-s1.s1`, `242-m1.m1`, `242-v1.v1` … `242-v4.v4`,
+  `242-c1.c1` … `242-c8.c8`
+* **Arcade Archives repack**: `p1.bin` (P1+P2), `m1.bin`, `s1.bin`, `v1.bin` (V1…V4),
+  `c1.bin` (C1…C8)
+
+## Layout
+
+```
+src/cpu.rs      68000 interpreter (bus trait, effective addresses, flags, exceptions)
+src/bus.rs      the board: memory map, VRAM/palette registers, controller ports, Z80 link
+src/video.rs    LSPC: FIX layer, sprites, palette, tile sheets
+src/hd.rs       L3: HD tile atlases (index maps, the HDT1 container)
+src/review.rs   input scripts and the hd-check review checklist
+src/upscale.rs  320×224 → 4K: nearest / bilinear / Lanczos-3 / directional, in linear light
+src/audio.rs    YM2610: ADPCM-A, SSG, mixer, WAV export
+src/roms.rs     ROM set discovery and verification (MAME and ACA layouts)
+src/util.rs     CRC-32, PNG writer and WAV writer (so the project builds offline)
+src/cli.rs      the command line
+src/main.rs     the binary entry point
+```
+
+## Roadmap
+
+1. **A presenter.** `wgpu` window with the four filters as shaders (the CPU path stays as the
+   reference implementation the shaders are checked against), integer-scale and overscan modes.
+2. **The sound CPU.** M1 (Z80) execution so the game drives the YM2610 itself, then FM and ADPCM-B.
+3. **Sprites against hardware.** Validate the C-ROM interleave against a reference frame, then
+   raster effects (per-line scroll, palette changes mid-frame).
+4. **Then the boring, essential part:** the system ROM path, timing, and the long tail of opcodes.
+
+## Palettes and the reference art
+
+The tile sheets in `docs/` use a neutral grey ramp on purpose: the cart's real palettes live in
+**work RAM** and are set by the game while it runs, so any palette shipped with a tool would be a
+guess. For offline art previews a palette table can be supplied instead — that is what the
+community colour references (e.g. `KOF人物颜色数据` / `NEO人物颜色和人物色盘指向文件`) are for.
+Those are RAR archives of *reference data*; this project reads neither at build time nor at run
+time, and nothing from them is redistributed. What the code needs is a table of 16-entry `0x0GBR`
+palettes (`Palette RAM`, see `src/bus.rs`), which `--palette <file>` would load; the in-game
+colours always come from the game itself.
+
+## Legal
+
+This repository contains **no game data, no BIOS and no keys**. It is a technical study of a
+30-year-old board, written to be read. To run it you need your own legally obtained copy of the
+game and the Neo Geo system ROMs. *The King of Fighters* and *Neo Geo* are trademarks of SNK;
+this project is not affiliated with or endorsed by SNK.
+
+## 中文摘要
+
+这是一个用 Rust 从零重写的《拳皇'98》Neo Geo 板级实现：68000 解释器、MVS 内存映射、LSPC 视频
+（FIX 文字层 + 精灵）、YM2610 采样播放，以及一条把 **320×224 街机画面变成 3840×2160** 的现代
+上采样管线。
+
+画质升级的关键不是"AI 放大"，而是三件事：**原生画面严格按硬件生成**（渲染层完全不知道 4K 的
+存在）、**在线性光空间做重采样**（sRGB 字节直接插值会把画面洗白发灰）、以及**为像素画挑选的
+滤波核**（nearest / bilinear / Lanczos-3 / 边缘感知四种，可对比、可复现）。默认保持 10:7 的
+街机比例，不把角色拉胖。
+
+目前可直接使用：ROM 校验、FIX 层与**精灵层**渲染（真机寻址 + `000-lo.lo` 缩放表 + 自动动画）、
+4K 上采样与 PNG 输出、YM2610 的 SSG/FM/ADPCM-A/ADPCM-B 合成（`src/ym2610.rs`，有单测）、
+68000 解释器（覆盖 MVS 实际用到的全部指令，含 BCD/MOVEP/位操作组）、看门狗与中断模型。
+已达到：BIOS 全自检 → 通过反盗版检查 → 吸引画面与演示对战 → 投币进 MODE SELECT。
+尚未完成：**驱动侧的“播放”命令**（所以整机回放是静音，见 `docs/AUDIO.md`）、与 MAME 的逐帧对比。
+详见 Status 表格 —— 文档里不会把没做到的说成已实现。

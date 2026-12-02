@@ -1,0 +1,71 @@
+# Changelog
+
+Dates are the day the change landed in this tree. This project ships **no game data**, ever.
+
+## [Unreleased]
+
+### Fixed
+- **No keyboard input reached the game at all.** The window's content view (`KofMetalView`) is a plain
+  `NSView`, which cannot become first responder, and `KofApp` is only an application delegate — not in the
+  responder chain. So key events went to `NSWindow` and nothing consumed them: `1`, `2`, `3`, `4`, `WASD`,
+  `UIOP` were all dead. The app now installs a **local event monitor** for key down/up (independent of the
+  first responder), the view accepts focus and forwards keys, and `KOF98_KEYTEST="code:atSec:holdMs,..."`
+  presses keys through the same path headlessly.
+- **An old `config.json` silently overrode the new default keys.** The settings file stores bindings and
+  `load` applied all of them, so a file written by an earlier build (J/K/U/I, Return, Tab) kept
+  `2`/`3` unbound even after the board-side coin/start fix. The file now carries `"version": 2`; older
+  files are ignored (new defaults win) and rewritten. `filter` / `linear_light` are read back too.
+- **The game ran at the display's refresh rate instead of the arcade's.** The presenter advanced the board one
+  frame per `CADisplayLink` tick, so on a 120 Hz panel the game ran at **2x speed** (HUD showed `FPS 120`).
+  Board frames are now paced by wall clock at **59.19 Hz** (the MVS rate) and the last frame is
+  re-presented in between, so the picture still updates at the panel's rate while the game keeps its own
+  speed. `Run speed` still means cycles per board frame (0.5x / 1.5x / 2x). Verified: HUD reads `FPS 59`,
+  592 board frames in 10 s.
+- **Coin (2) and Start (3) did nothing in the apps.** `Mvs::p1` is only the direction/button word
+  (`$300000`/`$340000`); coin, start and select are read from `$320001`/`$380001`, which go through
+  `pads1` — and `pads1` was filled **only** by the CLI's input script, never by `kof98_set_pad`. So both
+  apps saw `pads1.coin == false` forever. `kof98_set_pad` now calls the new `Mvs::set_p1_bits`, which
+  decodes the same mask into `pads1`; pinned by `bus::tests::coin_start_and_select_reach_the_status_bytes`.
+  Verified end to end: KOF '97 now reaches **MODE SELECT (ADVANCED / EXTRA)** from a scripted coin + start
+  through the app's own path.
+- **KOF '98 no longer stalls reading `$3C6704`.** MAME mirrors the LSPC register window across
+  `$3C0000-$3DFFFF` (`map(0x3c0000, 0x3c0007).mirror(0x01fff8)`); this model only decoded the first
+  page, so the cart's read was reported as unmapped and the board stopped
+  (`stopped after 115118882 instructions`).
+- **The presenter no longer freezes on one still image.** `capi::tick` treated `Mvs::unmapped` as
+  sticky: after a single unmodelled read every later frame stopped after one instruction. It is now
+  reported once and cleared (the board continues with the open-bus value; without a system ROM it
+  still exits early).
+- **The app now runs the sound board's real program.** `capi` never called `Mvs::set_sound_roms`, so
+  the Z80 had no code at all and the BIOS driver's RAM self-test "failed" at `$0EB7`. The cartridge
+  `M1` and the BIOS `sm1.sm1` are handed to the board now; `audio` output is non-zero.
+
+### Added
+- **`1` info panel** (semi-transparent, above the Metal layer): FPS, drawable size, filter, run speed,
+  frame count and the hotkey list. `KOF98_HUD=1` starts it visible.
+- `KOF98_SHOT_UI=<png>`: write the window's **view tree** (so the panel is included) to a PNG at
+  `KOF98_SHOT_AT` seconds — AppKit renders it, so no screen-recording permission is needed.
+- **Controls**: `U I O P` = A/B/C/D, `2` = coin, `3` = start, `8` = A+B+C, `9` = A+B+C+D,
+  `=`/keypad `+` = front-end `+`, `-`/keypad `-`/`4`/`Esc` = front-end `−`, `W A S D` = directions.
+- **Game controllers** through GameController (Switch Pro Controller, Joy-Cons, Xbox/DualSense, MFi):
+  d-pad or left stick, A/B/X/Y → A/B/C/D, Menu → `+`, Options → `−`, L1/R1 → coin/start.
+- `KOF98_SCRIPT=<file>`: drive player 1 from an input script **inside the presenter's frame loop**
+  (the same text format `run --input` reads). The CLI advances cycles differently, so this is what
+  makes headless checks of the *app* honest.
+- `KOF98_SHOT_AT=<seconds>`: move the `KOF98_SHOT` capture later, to look at boot stages one by one.
+- CLI `run` prints an `irq state:` line (display control, pending lines, palette bank).
+
+### Known gaps
+- KOF '98: the attract sequence renders (title, `INSERT COIN`, the demo's `TIME 20` HUD), then the
+  picture goes fully black and stays. Ruled out: sprite decode, scroll registers, IRQ2 (the game
+  never enables it: `display_control=0x0000`), an empty palette half (`palette_bank=0`,
+  3454 entries set), and a stopped board. In that frame the game has moved **every** sprite off
+  screen (`x-ctl` all `0xbe00`, `y-ctl` all 0), i.e. it stops submitting sprites.
+- Sound: the cartridge driver never reaches its sequencer; FM is functional, not sample-exact
+  (`docs/AUDIO.md`).
+- No frame-by-frame comparison against MAME yet.
+
+## [0.1.0]
+
+- First cut: MVS board model (68000, LSPC, Z80 + YM2610), four 4K filters in linear light,
+  CPU/GPU cross-checked, macOS / iOS / Windows presenters, 24–28 self-test gates.

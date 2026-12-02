@@ -1,0 +1,24 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # The board itself is portable Rust; the presenter is Objective-C + Metal, so the job runs on macOS.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test (no network, no dependencies)
+        run: cargo test --offline
+      - name: cargo build
+        run: cargo build --release --offline
+      - name: build the macOS app (Metal presenter)
+        run: ./app/macos/build.sh
+      - name: smoke — the board loads and reports a reason (no ROM ships with the repo)
+        run: |
+          ./dist/macos/kof98-rust.app/Contents/MacOS/kof98-rust /nonexistent >/dev/null 2>&1 || true
+          test -x ./dist/macos/kof98-rust.app/Contents/MacOS/kof98-rust

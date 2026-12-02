@@ -1,0 +1,23 @@
+[package]
+name = "portable-kof98"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "The King of Fighters '98, rebuilt in Rust: an MVS board model, a readable software renderer and a 4K presentation pipeline"
+license = "MIT"
+readme = "README.md"
+keywords = ["neogeo", "kof98", "emulator", "4k", "rust"]
+categories = ["games", "emulators"]
+
+# No dependencies on purpose: `cargo build --offline` works on a fresh machine, and an
+# open-source reader can see every line that touches the ROM data or the pixels.
+[lib]
+# rlib for the CLI and tests, staticlib + cdylib for the macOS/iOS apps.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
