@@ -14,20 +14,19 @@ without turning pixel art into mush.
 No dependencies, no C, no build scripts: `cargo build --offline` works on a clean machine, and
 every line that touches ROM data or pixels is in this repository.
 
-| 想了解 | 去哪看 |
+| What you want | Where to look |
 |---|---|
-| 快速构建与使用 | 下面的 [Build and use](#build-and-use) |
-| 需要 ROM / BIOS 吗（怎么做） | [`docs/ROMS-AND-BIOS.md`](docs/ROMS-AND-BIOS.md) |
-| 代码分层、一帧的数据流、C ABI | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
-| 价值 / 定位 / 与 MAME、FBNeo、ACA 的对比 | [`docs/VALUE.md`](docs/VALUE.md) |
-| BIOS 启动逐阶段说明 | [`docs/BIOS-BOOT.md`](docs/BIOS-BOOT.md) |
-| 4K 管线细节 | [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md) |
-| 音频（YM2610）现状 | [`docs/AUDIO.md`](docs/AUDIO.md) |
-| HD 图集（替换美术资产） | [`docs/HD-ATLAS.md`](docs/HD-ATLAS.md) |
-| 拆成两个 GitHub 仓库并推送 | [`docs/PUBLISHING.md`](docs/PUBLISHING.md) |
-| GitHub 仓库设置清单（描述/topics/分支保护/Release/合规） | [`docs/GITHUB-SETUP.md`](docs/GITHUB-SETUP.md) |
-| 变更记录 | [`CHANGELOG.md`](CHANGELOG.md) |
-| 贡献指南（不改游戏数据、证据要求） | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| Build and run it quickly | [Build and use](#build-and-use) below |
+| Do I need ROMs / a BIOS? | [`docs/ROMS-AND-BIOS.md`](docs/ROMS-AND-BIOS.md) |
+| Code layout, one frame's data flow, the C ABI | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Value, positioning, comparison with MAME / FBNeo / ACA | [`docs/VALUE.md`](docs/VALUE.md) |
+| The BIOS boot, stage by stage | [`docs/BIOS-BOOT.md`](docs/BIOS-BOOT.md) |
+| 4K pipeline details | [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md) |
+| Audio (YM2610) status | [`docs/AUDIO.md`](docs/AUDIO.md) |
+| HD tile atlases (replacing art) | [`docs/HD-ATLAS.md`](docs/HD-ATLAS.md) |
+| GitHub repository checklist (description, topics, branches, releases) | [`docs/GITHUB-SETUP.md`](docs/GITHUB-SETUP.md) |
+| Change log | [`CHANGELOG.md`](CHANGELOG.md) |
+| Contributing (no game data, evidence required) | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 
 > **Status: a working foundation, not a finished emulator.** The board, the CPU and the whole
 > 4K pipeline are real and unit-tested; the pieces still missing to *play* are listed honestly in
@@ -109,7 +108,7 @@ review before it is enabled. It is off by default and changes nothing in the ref
 | 4K upscaler (4 filters, linear light) | **works** | unit-tested for size, endpoints, gamma and weight normalisation |
 | YM2610 (SSG / FM / ADPCM-A / ADPCM-B) | **register-driven synth, works** | `src/ym2610.rs`: the real chip decode — SSG tones, 4-operator FM (6 channels, 8 algorithms, ADSR, TL, feedback, detune/multiple), ADPCM-A (6 channels, MSM5205-style nibble decoding from the sample ROM) and ADPCM-B (own pitch/limits/repeat). Proven by unit tests that key each source on and assert audible output. `portable-kof98 audio` renders what the board actually produces; today that is silence because the cartridge's driver never reaches its sequencer (see below) |
 | FM bit-exactness vs MAME | **not yet measured** | the FM is functional, not sample-exact: it uses a direct sine + dB envelope rather than the chip's log-sine/exp tables. `docs/AUDIO.md` describes the `ymfm` comparison that would quantify the gap |
-| Character palettes | **read from the cartridge** | `src/palettes.rs`: 14 KOF '98 / 8 KOF '97 palette addresses taken from the community tables (`games/KOF人物颜色数据`, `games/NEO人物颜色和人物色盘指向文件`) and **checked against the ROM bytes** — KYO's 15 words byte-exact, the other 13 checked for a sensible first word + not-all-black (`checked 14 KOF '98 palettes against the cartridge`). Colours are therefore calibrated by construction; at runtime the game itself writes palette RAM from `P2` |
+| Character palettes | **read from the cartridge** | `src/palettes.rs`: 14 KOF '98 / 8 KOF '97 palette addresses taken from the community palette tables that ship with this board's reference notes and **checked against the ROM bytes** — KYO's 15 words byte-exact, the other 13 checked for a sensible first word + not-all-black (`checked 14 KOF '98 palettes against the cartridge`). Colours are therefore calibrated by construction; at runtime the game itself writes palette RAM from `P2` |
 | Crash / diagnostics log | **works** | `KOF98_LOG` (apps set it to `Application Support/kof98-rust/log.txt`); panics are caught with a backtrace, and the first "board idle" reason is recorded once |
 | Running the game | **BIOS boots fully; coin + start reaches character select** | The encrypted P ROM is decrypted (`decrypt_kof98`) and a long chain of emulation bugs is fixed, so with a genuine `sp-s2.sp1` the BIOS passes *every* self-test, verifies the header and **jumps into the cartridge**. Its anti-piracy check passes now that the board has a **watchdog** (one reset during the delay loop, `$D00100` stays 0). The cartridge then runs its **attract mode** (FIX text, portraits, the KOF logo as sprites), and on KOF '97 an inserted coin + start runs into **MODE SELECT / character select** with the game's own text and art (`portable-kof97` README, pictures in `docs/`). Still open: a full match played through, FM sample-exactness vs MAME, and a frame-by-frame picture comparison. No game data or BIOS is shipped |
 | GPU presenter (Metal) | **works** | `gpu/filters.metal`, all four filters as shaders; `app/macos` builds and runs, both cartridges, repeated 20–90 s runs with no crashes |
@@ -468,18 +467,19 @@ screen, the `INSERT COIN` screen with the arm sprite, and the demo match's HUD (
 goes **fully black and stays** (measured at 40 s and 50 s: only `#000000` and the DAC-black `#040404`,
 434 distinct colours, `TIME`/`20` gone). Investigated so far, all ruled out:
 
-| 假设 | 证据 |
+| Hypothesis | Evidence |
 |---|---|
-| 精灵解码/缩放错 | attract 的手臂精灵与肖像都正常，说明 sprite 路径是好的 |
-| 滚动寄存器错 | NeoGeo **没有**全局滚动（精灵坐标是绝对的）；`$3C0010/$3C0012` 在本模型里也从未被写 |
-| 光栅中断（IRQ2）没触发 | `irq state: display_control=0x0000` —— 游戏**没有**启用 IRQ2 |
-| 调色板选到空的一半 | `palette_bank=0`，`palette 3454/16384 entries set` |
-| 板子还在推进 | 235M 周期后 VRAM 20347 words、sprite anim counter 7，说明 68k 并没停 |
-| 精灵被游戏清空 | 该帧 `x-ctl` 全为 `0xbe00`（x=380）、`y-ctl` 全 0 —— **全部精灵被放到屏幕外**，是「游戏自己把精灵列表清空」的形态 |
+| Sprite decode / zoom is wrong | the arm sprite and the portraits in the attract screen are correct, so the sprite path works |
+| A scroll register is wrong | the Neo Geo has **no** global scroll (sprite positions are absolute), and `$3C0010`/`$3C0012` are never written in this model |
+| The raster interrupt (IRQ2) never fires | `irq state: display_control=0x0000` — the game **never enables** IRQ2 |
+| The palette is on the empty half | `palette_bank=0`, `palette 3454/16384 entries set` |
+| The board stopped | after 235M cycles: VRAM 20347 words, sprite anim counter 7 — the 68k is still running |
+| The game blanked the sprite list | in that frame every `x-ctl` is `0xbe00` (x=380) and every `y-ctl` is 0 — **all sprites are parked off screen**, which is what a game writes when it clears the list |
 
-所以不是渲染层丢弃了精灵，而是**游戏在这之后不再提交精灵**（进入黑场后没有继续推进演出）。下一步应从
-「黑场之后游戏在等什么」入手：对比同一时刻 68k 的 PC 是否停在某个自旋（`TOTK_DUMP_AFTER` 的线程栈 +
-`hletrace`），以及声音侧是否有一个「驱动就绪」握手没回（`docs/AUDIO.md` 已记录 FM/ADPCM 的缺口）。
+So the renderer is not dropping sprites: **the game stops submitting them** and does not advance the
+scene after the fade. The next step is to find what it waits for: check whether the 68k sits in a spin
+at that moment (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), and whether a "driver ready" handshake on
+the sound side is never answered (`docs/AUDIO.md` records the FM/ADPCM gap).
 
 Earlier bugs found on the way there:
 
@@ -629,12 +629,11 @@ src/main.rs     the binary entry point
 
 The tile sheets in `docs/` use a neutral grey ramp on purpose: the cart's real palettes live in
 **work RAM** and are set by the game while it runs, so any palette shipped with a tool would be a
-guess. For offline art previews a palette table can be supplied instead — that is what the
-community colour references (e.g. `KOF人物颜色数据` / `NEO人物颜色和人物色盘指向文件`) are for.
-Those are RAR archives of *reference data*; this project reads neither at build time nor at run
-time, and nothing from them is redistributed. What the code needs is a table of 16-entry `0x0GBR`
-palettes (`Palette RAM`, see `src/bus.rs`), which `--palette <file>` would load; the in-game
-colours always come from the game itself.
+guess. For offline art previews a palette table can be supplied instead — that is what community
+colour references are for. Those are archives of *reference data*; this project reads neither at build
+time nor at run time, and nothing from them is redistributed. What the code needs is a table of
+16-entry `0x0GBR` palettes (`Palette RAM`, see `src/bus.rs`), which `--palette <file>` would load; the
+in-game colours always come from the game itself.
 
 ## Legal
 
@@ -643,20 +642,23 @@ This repository contains **no game data, no BIOS and no keys**. It is a technica
 game and the Neo Geo system ROMs. *The King of Fighters* and *Neo Geo* are trademarks of SNK;
 this project is not affiliated with or endorsed by SNK.
 
-## 中文摘要
+## Summary
 
-这是一个用 Rust 从零重写的《拳皇'98》Neo Geo 板级实现：68000 解释器、MVS 内存映射、LSPC 视频
-（FIX 文字层 + 精灵）、YM2610 采样播放，以及一条把 **320×224 街机画面变成 3840×2160** 的现代
-上采样管线。
+A from-scratch Neo Geo board implementation for *The King of Fighters '98*, written in Rust: a 68000
+interpreter, the MVS memory map, the LSPC video chip (FIX text plane + sprites), YM2610 sample playback,
+and a modern upscaling pipeline that takes the **320×224 arcade picture to 3840×2160**.
 
-画质升级的关键不是"AI 放大"，而是三件事：**原生画面严格按硬件生成**（渲染层完全不知道 4K 的
-存在）、**在线性光空间做重采样**（sRGB 字节直接插值会把画面洗白发灰）、以及**为像素画挑选的
-滤波核**（nearest / bilinear / Lanczos-3 / 边缘感知四种，可对比、可复现）。默认保持 10:7 的
-街机比例，不把角色拉胖。
+The picture upgrade is not "AI upscaling". It rests on three things: the **native frame is generated
+strictly from the hardware** (the renderer has no idea a 4K display exists), resampling happens in
+**linear light** (interpolating sRGB bytes directly washes the image out), and the filter kernels are
+chosen for pixel art (nearest / bilinear / Lanczos-3 / edge-aware, all comparable and reproducible).
+The default keeps the 10:7 arcade aspect ratio, so characters are not stretched.
 
-目前可直接使用：ROM 校验、FIX 层与**精灵层**渲染（真机寻址 + `000-lo.lo` 缩放表 + 自动动画）、
-4K 上采样与 PNG 输出、YM2610 的 SSG/FM/ADPCM-A/ADPCM-B 合成（`src/ym2610.rs`，有单测）、
-68000 解释器（覆盖 MVS 实际用到的全部指令，含 BCD/MOVEP/位操作组）、看门狗与中断模型。
-已达到：BIOS 全自检 → 通过反盗版检查 → 吸引画面与演示对战 → 投币进 MODE SELECT。
-尚未完成：**驱动侧的“播放”命令**（所以整机回放是静音，见 `docs/AUDIO.md`）、与 MAME 的逐帧对比。
-详见 Status 表格 —— 文档里不会把没做到的说成已实现。
+Working today: ROM verification, the FIX plane and the **sprite** plane (hardware addressing, the
+`000-lo.lo` zoom table, auto-animation), 4K upscaling with PNG output, SSG/FM/ADPCM-A/ADPCM-B synthesis
+in `src/ym2610.rs` (unit-tested), the 68000 interpreter (every instruction the MVS actually uses,
+including BCD, MOVEP and the bit-operation group), and the watchdog / interrupt model.
+Reached end to end: full BIOS self-test → anti-piracy check → attract screens and the demo match →
+coin + start into MODE SELECT (KOF '97).
+Still open: the driver-side "play" command (so a full-board replay is silent, see `docs/AUDIO.md`) and a
+frame-by-frame comparison against MAME. See the Status table — nothing here claims more than it does.
