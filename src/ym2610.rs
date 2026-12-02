@@ -154,6 +154,10 @@ pub struct Ym2610 {
     timer_b_due: Option<u64>,
     timer_a_period: u64,
     timer_b_period: u64,
+    /// Timer A's raw programming ($24 high 8 bits, $25 low 2): OPN-B keeps the period here, not in
+    /// $30/$31 (those are FM DT/MULT).
+    timer_a_hi: u8,
+    timer_a_lo: u8,
     timer_a_enabled: bool,
     timer_b_enabled: bool,
     timer_a_flag: bool,
@@ -189,6 +193,8 @@ impl Ym2610 {
             timer_b_due: None,
             timer_a_period: 4_096,
             timer_b_period: 16_384,
+            timer_a_hi: 0,
+            timer_a_lo: 0,
             timer_a_enabled: false,
             timer_b_enabled: false,
             timer_a_flag: false,
@@ -228,10 +234,20 @@ impl Ym2610 {
             }
             0x27 => {
                 // OPNA timer control word (see the field docs above).
-                if value & (0x01 | 0x40) != 0 {
+                if std::env::var_os("KOF98_YM_TRACE").is_some() {
+                    eprintln!(
+                        "[ym] $27 = {value:#04x} (A period {} B period {})",
+                        self.timer_a_period, self.timer_b_period
+                    );
+                }
+                // Loading a timer arms it only when it is not already running. The KOF drivers write
+                // `$27 = $1f` on every status poll (load A+B, enable A+B, reset A), and re-arming on
+                // every write kept postponing the expiry for ever: the flag never latched, so the
+                // driver spun ~300k times and never keyed a channel on.
+                if value & (0x01 | 0x40) != 0 && self.timer_a_due.is_none() {
                     self.timer_a_due = Some(self.now + self.timer_a_period.max(1));
                 }
-                if value & (0x02 | 0x40) != 0 {
+                if value & (0x02 | 0x40) != 0 && self.timer_b_due.is_none() {
                     self.timer_b_due = Some(self.now + self.timer_b_period.max(1));
                 }
                 self.timer_a_enabled = value & 0x04 != 0;
@@ -243,13 +259,20 @@ impl Ym2610 {
                     self.timer_b_flag = false;
                 }
             }
-            // MAME/ymfm `update_timer`: the period is
-            //   A: (1024 - NA) * operators(4) * clock_prescale(2)   chip clocks
-            //   B: 16 * (256 - NB) * operators(4) * clock_prescale(2)
-            // with the YM at 8 MHz and the Z80 at 4 MHz, i.e. halve for Z80 clocks:
-            //   A: (1024 - NA) * 4        B: (256 - NB) * 64
-            0x30 => self.timer_a_period = (1024 - value as u64) * 4,
-            0x31 => self.timer_b_period = (256 - value as u64) * 64,
+            // OPN-B timer periods live in $24/$25 (timer A: high 8 bits + low 2) and $26 (timer B).
+            // $30/$31 are FM DT/MULT and used to be mistaken for the period registers here, which is
+            // why the period never moved off its default.
+            0x24 => {
+                self.timer_a_hi = value;
+                let na = ((self.timer_a_hi as u64) << 2) | self.timer_a_lo as u64;
+                self.timer_a_period = (1024u64.saturating_sub(na)) * 4;
+            }
+            0x25 => {
+                self.timer_a_lo = value & 0x03;
+                let na = ((self.timer_a_hi as u64) << 2) | self.timer_a_lo as u64;
+                self.timer_a_period = (1024u64.saturating_sub(na)) * 4;
+            }
+            0x26 => self.timer_b_period = (256u64.saturating_sub(value as u64)) * 64,
             // $20-$2F FM, $30+ already handled above where they are timers, $40-$BF FM.
             0x20..=0x27 => {} // LFO / timer control (separately handled above)
             0x28..=0x2A => {
@@ -336,7 +359,6 @@ impl Ym2610 {
     pub fn status(&mut self, port: u8, cycles: u64) -> u8 {
         // Expire anything that is due *now* so a status poll sees it even between ticks.
         let _ = self.tick(cycles);
-        let _ = port;
         let mut v = 0u8;
         if self.timer_a_flag {
             v |= 0x01;
@@ -348,6 +370,18 @@ impl Ym2610 {
             || (self.timer_b_flag && self.timer_b_enabled)
         {
             v |= 0x80;
+        }
+        if std::env::var_os("KOF98_YM_TRACE").is_some() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n < 24 || n % 20000 == 0 {
+                eprintln!(
+                    "[ym] status#{n} port={port} -> {v:#04x} (A flag {} en {} due {:?} period {} | B flag {} en {})",
+                    self.timer_a_flag, self.timer_a_enabled, self.timer_a_due, self.timer_a_period,
+                    self.timer_b_flag, self.timer_b_enabled
+                );
+            }
         }
         v
     }

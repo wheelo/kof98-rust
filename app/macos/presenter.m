@@ -534,6 +534,14 @@ static NSString *configPath(void) {
         fprintf(stderr, "kof98-rust: audio first slice: %s, rms %.1f\n",
                 _usingSelfTest ? "self-test" : "board", sqrt(sum / (frames * 2)));
     }
+    // Every ~2 s, say what the board is actually producing; "no sound" then has a number attached.
+    if (_pumpedFrames % (frames * 119) == 0) {
+        double sum = 0;
+        for (NSUInteger i = 0; i < frames * 2; i++) sum += (double)slice[i] * slice[i];
+        fprintf(stderr, "kof98-rust: audio %s rms %.1f at %.1f s\n",
+                _usingSelfTest ? "self-test" : "board",
+                sqrt(sum / (frames * 2)), (double)_pumpedFrames / 48000.0);
+    }
 }
 
 - (void)stop {

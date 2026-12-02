@@ -997,6 +997,14 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
     let mut cpu = M68k::new();
     cpu.reset(&mut mvs);
 
+    // Optional scripted input, so music that only starts after a coin can be recorded (the attract
+    // sequence is legitimately silent on both cartridges).
+    let script = match &opts.input {
+        Some(path) => Some(crate::review::InputScript::from_path(path)?),
+        None => None,
+    };
+    let mut board_frame = 0usize;
+
     let frames = opts.frames.max(1);
     // 59.19 Hz is the MVS refresh; a frame's audio is that fraction of a second.
     let per_frame = (crate::audio::SAMPLE_RATE as f64 / 59.19).round() as usize;
@@ -1026,6 +1034,11 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             cpu.interrupt(&mut mvs, level);
         }
         pcm.extend(mvs.render_audio(&set, per_frame));
+        if let Some(script) = &script {
+            let (p1, _p2) = script.pads(board_frame);
+            mvs.set_p1_bits(p1.port_bits());
+        }
+        board_frame += 1;
     }
 
     let out = opts.wav.clone().ok_or("--wav <file> is required")?;
