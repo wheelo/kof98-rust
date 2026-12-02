@@ -1,59 +1,65 @@
-# 价值、定位与同类对比
+# Value, positioning and how it compares
 
-## 1. 一句话定位
+## 1. One line
 
-> **一个用 Rust 从头写的 Neo Geo MVS 板级模型，为 Apple 平台（macOS / iOS / Windows）提供原生
-> 320×224 → 4K 的呈现管线；每一条硬件行为都能在代码里读到、在测试里钉住。**
+> **A Neo Geo MVS board model written from scratch in Rust, with a native 320×224 → 4K presentation
+> pipeline for Apple platforms; every hardware behaviour can be read in the code and is pinned by a test.**
 
-它不是游戏本体，也不是通用模拟器前端：**它只跑你自己的街机卡带 ROM**，并且**不包含任何游戏数据**。
+It is not the game, and not a general-purpose emulator front end: it runs **your own cartridge ROM**, and
+it **contains no game data whatsoever**.
 
-## 2. 它解决的问题
+## 2. The problems it addresses
 
-| 常见处境 | 现有做法的问题 | 这个项目 |
+| Common situation | What existing tools do | This project |
 |---|---|---|
-| 想在 Mac / iPhone 上玩 KOF '98，手里有 MAME 的 romset | MAME / RetroArch 能跑，但 UI 是老式模拟器思路；4K 只是「拉伸 + 滤镜」，且代码 100 万行，改不动 | 原生 macOS/iOS app，Metal 呈现，4K/120 Hz，板子只有 ~1 万行 |
-| 想在 Apple 芯片上跑 | 很多模拟器依赖 x86 翻译层 / SDL / 第三方库 | **零外部依赖**，`cargo build --offline` 即可；Metal 直连 |
-| 想读代码学习 MVS 怎么工作 | 大型模拟器的抽象层让人看不到硬件 | 内存映射、指令、标志位、分页、锁存器都在一个文件里，注释带地址 |
-| 想验证「模拟是否准确」 | 只能肉眼比 | `verify / compare / selftest / bench` + 24–28 项门禁；GPU 与 CPU 两条路径互为参考 |
-| 想同时跑两个卡带 | 每个游戏 fork 一份 | **一块板子 + 两张卡带规格**（`portable-kof97` 只依赖本仓库） |
+| Play KOF '98 on a Mac or iPhone, with a MAME romset in hand | MAME / RetroArch work, but they are emulator UIs; "4K" means stretch plus a filter, and the code is ~1M lines you cannot change | A native macOS/iOS app with a Metal presenter, 4K/120 Hz, and a board of ~10k lines |
+| Run on Apple silicon | Many emulators rely on x86 translation layers or SDL | **Zero dependencies**, `cargo build --offline`, Metal directly |
+| Read the code to learn how the MVS works | Large emulators hide the hardware behind abstraction layers | Memory map, instructions, flags, banking and latches live in one file each, with addresses in the comments |
+| Check whether the emulation is accurate | Compare by eye | `verify / compare / selftest / bench` plus 24–28 gates; the CPU and GPU paths cross-check each other |
+| Run two cartridges | Fork per game | **One board, two cartridge specs** (`portable-kof97` only depends on this repository) |
 
-## 3. 技术卖点（可被检验，不是形容词）
+## 3. Technical selling points (testable, not adjectives)
 
-- **零依赖 / 可离线构建**：`[dependencies]` 是空的。
-- **可读的精确度**：`ORI #imm,SR` 少解析两个字节会让卡带死锁；`MOVEM` 的方向位弄错会把返回地址
-  写进栈 —— 这类 bug 都在 README 里带地址记录了。
-- **4K 是量出来的**：`selftest --require-4k120` 是门禁；四种滤镜的 CPU 参考实现与 Metal 着色器
-  同一套算法（线性光、letterbox 保持 10:7 不拉伸角色）。
-- **双向可验证**：CPU 出帧是真相，GPU 是放大；`compare` 直接比两条路径。
-- **诊断优先**：`kof98_idle_reason()` —— 黑屏时窗口标题栏和日志里永远有一句人话，而不是「没画面」。
+- **Zero dependencies, offline builds**: `[dependencies]` is empty.
+- **Readable precision**: mis-parsing two bytes of `ORI #imm,SR` deadlocks the cartridge; getting `MOVEM`'s
+  direction bit wrong writes the return address over the stack. Both are recorded in the README with
+  addresses.
+- **4K is measured**: `selftest --require-4k120` is a gate; the four filters exist twice (CPU reference and
+  Metal shader) with the same algorithm, in linear light, letterboxed 10:7 so characters are not stretched.
+- **Two-way verification**: the CPU frame is the truth, the GPU enlarges it, and `compare` diffs the two.
+- **Diagnosis first**: `kof98_idle_reason()` means a black window always comes with a sentence in the window
+  title and the log, instead of "no picture".
 
-## 4. 同类对比
+## 4. How it compares
 
-| | MAME | FBNeo / Fightcade | RetroArch + FBNeo | ACA NEOGEO（官方） | **本项目** |
+| | MAME | FBNeo / Fightcade | RetroArch + FBNeo | ACA NEOGEO (official) | **This project** |
 |---|---|---|---|---|---|
-| 目标 | 保真存档一切 | 联机对战 | 统一前端 | 官方复刻 | **可读 + Apple 原生 + 4K** |
-| 代码规模 | 数百万行 | 数十万行 | 前端 + 核心 | 闭源 | **~1 万行（板子）** |
-| Apple 原生 / Metal | 否（SDL） | 否 | 否 | 是（iOS/NS） | **是** |
-| 4K / 120 Hz | 取决于前端 | 否 | 滤镜 | 固定输出 | **是，且是门禁** |
-| 可读性 | 低（硬件抽象层） | 中 | 低 | 无 | **高（每处带地址与测试）** |
-| 需要 ROM | 是 | 是 | 是 | 自带 | **是（你自己的）** |
-| 定位 | 参考实现 | 对战平台 | 通用前端 | 商业发行 | **教学 / 移植 / 4K 呈现** |
+| Goal | preserve everything faithfully | online matches | one unified front end | official re-release | **readable + Apple-native + 4K** |
+| Code size | millions of lines | hundreds of thousands | front end + cores | closed | **~10k lines (board)** |
+| Apple-native / Metal | no (SDL) | no | no | yes (iOS/NS) | **yes** |
+| 4K / 120 Hz | up to the front end | no | filters | fixed output | **yes, and gated** |
+| Readability | low (hardware abstractions) | medium | low | none | **high (addresses and tests)** |
+| Needs ROMs | yes | yes | yes | bundled | **yes (yours)** |
+| Positioning | reference implementation | matchmaking platform | generic front end | commercial release | **teaching / porting / 4K presentation** |
 
-**不与之竞争的部分**：不做联机、不做金手指库、不做完整游戏兼容矩阵、不做 GUI 皮肤生态。
-**比它强的地方**：在 Apple 平台上是原生的（无翻译层、无 SDL），且 4K 管线是可测量的。
+**Where it does not compete**: online play, cheat databases, a full compatibility matrix, a skin ecosystem.
+**Where it is stronger**: on Apple platforms it is native (no translation layer, no SDL), and its 4K pipeline
+can be measured.
 
-## 5. 意义（为什么值得公开）
+## 5. Why it is worth publishing
 
-1. **可读的硬件教材**：MVS 的 LSPC / 分页 / 看门狗 / 日历 / 声音锁存，都有「为什么会错」的记录。
-   这比「能跑」更稀缺。
-2. **一份可审计的 4K 参考**：把「街机 320×224 怎么变成 4K 而不毁掉像素风」写成了代码 + 门禁，
-   CPU/GPU 双实现互证。
-3. **可移植的边界示范**：C ABI 只有 8 个符号，Metal / D3D11 / iOS 三个呈现层共用同一块板子。
-4. **反「黑盒」**：`idle_reason`、崩溃日志、`verify`、逐阶段截图 —— 失败时留下证据而不是黑屏。
+1. **A readable hardware text**: the LSPC, banking, watchdog, calendar and sound latches are documented with
+   *why the first attempt was wrong*. That is rarer than "it runs".
+2. **An auditable 4K reference**: "how a 320×224 arcade picture becomes 4K without ruining pixel art" is code
+   plus gates, with CPU and GPU implementations checking each other.
+3. **A portability boundary you can copy**: eight C symbols, three presenters (Metal / D3D11 / iOS) on one board.
+4. **Anti-black-box**: `idle_reason`, crash logs, `verify`, staged screenshots — failures leave evidence
+   instead of a black window.
 
-## 6. 法律与边界
+## 6. Legal and scope
 
-- 仓库**不含**任何游戏 ROM、BIOS、密钥、存档或商标素材。
-- 你需要在**自己拥有**的卡带上运行；ROM/BIOS 的合法性由你负责。
-- *The King of Fighters*、*Neo Geo* 是 SNK 的商标；本项目与 SNK / HAMSTER 无关。
-- 许可证：MIT（见 `LICENSE`）。
+- The repository contains **no** game ROMs, BIOS, keys, saves or trademarked art.
+- Run it on cartridges **you own**; the legality of ROMs and BIOS images is your responsibility.
+- *The King of Fighters* and *Neo Geo* are trademarks of SNK; this project is not affiliated with SNK or
+  HAMSTER.
+- License: MIT (see `LICENSE`).
