@@ -83,7 +83,12 @@ impl Sound {
     /// Give the board the BIOS's sound program (run at power-on in place of the cartridge's M1).
     pub fn set_bios_sound(&mut self, sm1: Vec<u8>) {
         self.sm1 = sm1;
-        self.use_bios_sound = !self.sm1.is_empty();
+        // MAME's `init_audio()` gives `m_bank_audio_main` two entries — 0 = the BIOS `sm1`, 1 = the
+        // cartridge's `M1` — and selects **entry 1**: with a cartridge inserted the Z80 runs the cart's
+        // own driver, not the BIOS program. Starting on `sm1` made the 68k's commands (1/3/7) land in a
+        // driver that does not understand them (it only ever reached its stop handler), so nothing was
+        // ever programmed and the mix stayed silent.
+        self.use_bios_sound = self.m1.is_empty() && !self.sm1.is_empty();
     }
 
     /// Every `OUT ($0C),A` in the program with whether the driver executed it. The reply to the 68000
@@ -394,21 +399,28 @@ mod tests {
     }
 
     #[test]
-    fn the_interpreter_runs_until_an_unknown_opcode_and_says_so() {
-        // A 2 KiB ROM whose first instruction is an unimplemented prefix.
+    fn the_driver_survives_dd_prefixed_register_opcodes() {
+        // `DD 50` / `FD 32` are plain `LD D,B` / `LD (nn),A` on hardware: the prefix does not affect
+        // them. The KOF '98 M1 uses both, and rejecting them used to stop the driver (last_error was
+        // set), which is why this pins "the interpreter keeps running".
         let mut m1 = vec![0u8; 0x2000];
         m1[0] = 0xDD;
-        m1[1] = 0xFF;
+        m1[1] = 0x50;
+        m1[2] = 0xFD;
+        m1[3] = 0x32;
+        m1[4] = 0x00;
+        m1[5] = 0x40;
+        m1[6] = 0x76; // HALT, so the run ends without an error
         let mut s = Sound::new(m1);
         s.z80.port_high = 0;
-        let _ = s.port_in(0x0008); // bank window 0 to offset 0
-        s.z80.port_high = 0;
-        let _ = s.port_in(0x000C); // window 2 ($C000) to offset 0
+        let _ = s.port_in(0x0008);
+        let _ = s.port_in(0x000C);
         s.z80.pc = 0xC000;
-        s.run(300);
+        s.run(400);
         assert!(
-            s.last_error.is_some(),
-            "the interpreter reports what it cannot run"
+            s.last_error.is_none(),
+            "DD/FD-prefixed register opcodes must execute, got {:?}",
+            s.last_error
         );
     }
 }

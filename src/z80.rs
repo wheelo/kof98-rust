@@ -1390,10 +1390,14 @@ impl Z80 {
                 cycles = 23;
             }
             _ => {
-                return Err(Z80Error::Unimplemented {
-                    opcode: op,
-                    at: self.pc.wrapping_sub(1),
-                })
+                // DD/FD only affect opcodes that mention HL/H/L/(HL). For everything else the hardware
+                // executes the opcode as if unprefixed — the KOF '98 M1 depends on it (`DD 50` = `LD D,B`,
+                // `FD 32` = `LD (nn),A`). Rewind one byte and re-execute it through the main table; the
+                // opcode is consumed again there, so this recurses at most once.
+                self.pc = self.pc.wrapping_sub(1);
+                let extra = self.step(bus)?;
+                self.cycles = before + extra as u64;
+                return Ok(extra);
             }
         }
         self.cycles = before + cycles as u64;
@@ -1688,16 +1692,17 @@ mod tests {
 
     #[test]
     fn unimplemented_opcode_is_reported() {
+        // `DD`/`FD` only affect the opcodes that mention HL/H/L/(HL); before anything else the hardware
+        // executes it as if unprefixed. `DD FF` is therefore `RST 38h`, not an unknown instruction — so
+        // this test pins that behaviour instead of expecting an error.
         let mut z80 = Z80::new();
         let mut ram = Ram::new();
-        ram.mem[0] = 0x08; // EX AF,AF' is implemented, so use a genuinely unknown one
-        ram.mem[0] = 0xD7; // RST 10h is implemented; use 0xDD 0xFF instead
         ram.mem[0] = 0xDD;
         ram.mem[1] = 0xFF;
         z80.pc = 0;
-        match z80.step(&mut ram) {
-            Err(Z80Error::Unimplemented { .. }) => {}
-            other => panic!("expected an unimplemented error, got {other:?}"),
-        }
+        z80.sp = 0x8000;
+        let cycles = z80.step(&mut ram).expect("DD FF is RST 38h, not an error");
+        assert_eq!(z80.pc, 0x0038, "the vector of RST 38h");
+        assert!(cycles >= 11, "a RST takes 11 clocks, got {cycles}");
     }
 }
