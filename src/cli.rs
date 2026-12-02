@@ -1669,6 +1669,13 @@ fn cmd_run(args: &[String], game: Game) -> Result<(), String> {
             {
                 let s = &mvs.sound;
                 println!("sound RAM $FE40..$FE70: {}", s.ram_debug(0xFE40, 0x30));
+                // The M1 driver's NMI handler reads the command latch, masks it with 0x3F and jumps through a
+                // 16-bit table it builds in RAM at $FD25. Dumping it says exactly which handler a command
+                // reaches, which the old probe addresses (sm1's) could not.
+                println!(
+                    "sound RAM $FD25..$FD45 (NMI command table): {}",
+                    s.ram_debug(0xFD25, 0x20)
+                );
             }
             let lit_vram = mvs.vram.iter().filter(|&&w| w != 0).count();
             let lit_pal = mvs.palette.iter().filter(|&&w| w != 0).count();
