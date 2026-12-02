@@ -412,7 +412,17 @@ impl Ym2610 {
                 self.ssg_noise = value & 0x1F != 0;
             }
             7 => {}
-            8..=10 => self.ssg_volume[reg - 8] = value & 0x0F,
+            8..=10 => {
+                self.ssg_volume[reg - 8] = value & 0x0F;
+                if std::env::var_os("KOF98_YM_TRACE").is_some() {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static N: AtomicU64 = AtomicU64::new(0);
+                    let n = N.fetch_add(1, Ordering::Relaxed);
+                    if n < 12 {
+                        eprintln!("[ym] SSG volume ${reg:02x} = {value:#04x}");
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -467,6 +477,14 @@ impl Ym2610 {
     fn write_adpcm_b(&mut self, reg: usize, value: u8) {
         self.adpcm_b_regs[reg & 0x0F] = value;
         if reg == 0x00 {
+            if std::env::var_os("KOF98_YM_TRACE").is_some() {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static N: AtomicU64 = AtomicU64::new(0);
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                if n < 12 {
+                    eprintln!("[ym] ADPCM-B control $10 = {value:#04x}");
+                }
+            }
             if value & 0x01 != 0 {
                 self.adpcm_b = AdpcmB::default();
             } else if value & 0x80 != 0 {

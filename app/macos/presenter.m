@@ -864,6 +864,10 @@ static const NSInteger kConfigVersion = 2;
 /// The `1` overlay: a semi-transparent panel with FPS, resolution, filter and the hotkey list.
 @property(nonatomic, strong) NSView *hud;
 @property(nonatomic, strong) NSTextField *hudText;
+/// The local key monitor. It MUST be retained: `addLocalMonitorForEventsMatchingMask:` returns an object
+/// that is removed when it is deallocated, so ignoring the return value silently disabled keyboard input
+/// while `KOF98_KEYTEST` (which calls the handler directly) still worked.
+@property(nonatomic, strong) id keyMonitor;
 @end
 
 @implementation KofApp {
@@ -1010,8 +1014,8 @@ static const NSInteger kConfigVersion = 2;
     // responder for focus. Consume the event so AppKit does not beep.
     view.owner = self;
     [_window makeFirstResponder:view];
-    [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown | NSEventMaskKeyUp)
-                                          handler:^NSEvent *(NSEvent *e) {
+    _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown | NSEventMaskKeyUp)
+                                                       handler:^NSEvent *(NSEvent *e) {
         if (e.type == NSEventTypeKeyDown) {
             [self keyDown:e];
         } else {
