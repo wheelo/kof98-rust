@@ -316,7 +316,9 @@ impl Mvs {
             d: on(0x0080),
             start: on(0x0100),
             coin: on(0x0200),
-            select: on(0x0400),
+            plus: on(0x0400),
+            minus: on(0x0800),
+            select: on(0x1000),
         };
     }
 
@@ -929,6 +931,11 @@ pub struct Pad {
     pub start: bool,
     pub select: bool,
     pub coin: bool,
+    /// The front end's "+/-" pair (the in-game options screen). They ride on port bits 10/11 — the same
+    /// two bits the macOS presenter sends (PAD_MENU_PLUS / PAD_MENU_MINUS) — so a script and a real key
+    /// press reach the board by exactly the same path.
+    pub plus: bool,
+    pub minus: bool,
 }
 
 impl Pad {
@@ -952,6 +959,9 @@ impl Pad {
         clear(0x0080, self.d);
         clear(0x0100, self.start);
         clear(0x0200, self.coin);
+        clear(0x0400, self.plus);
+        clear(0x0800, self.minus);
+        clear(0x1000, self.select);
         bits
     }
 }
@@ -989,8 +999,9 @@ mod tests {
             "$380001 bit 0 goes low on start"
         );
 
-        // Select (bit 10) too.
-        mvs.set_p1_bits(0xFFFF & !0x0400);
+        // Select is port bit 12 now: bits 10/11 belong to the front end's +/- pair (the same two bits the
+        // macOS presenter sends), so a script and a real key press travel the same path.
+        mvs.set_p1_bits(0xFFFF & !0x1000);
         assert_eq!(
             mvs.status_b() & 0x02,
             0x00,

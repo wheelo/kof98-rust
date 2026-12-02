@@ -217,9 +217,12 @@ fn apply_button(pad: &mut Pad, name: &str) -> Result<(), String> {
         "start" => pad.start = true,
         "select" => pad.select = true,
         "coin" => pad.coin = true,
+        // The front end's "+/-" pair (MODE SELECT on the ACA builds asks for it).
+        "plus" => pad.plus = true,
+        "minus" => pad.minus = true,
         other => {
             return Err(format!(
-                "unknown button '{other}' (use up down left right a b c d start select coin)"
+                "unknown button '{other}' (use up down left right a b c d start select coin plus minus)"
             ))
         }
     }
@@ -237,6 +240,8 @@ fn merge(into: &mut Pad, from: Pad) {
     into.d |= from.d;
     into.start |= from.start;
     into.select |= from.select;
+    into.plus |= from.plus;
+    into.minus |= from.minus;
     into.coin |= from.coin;
 }
 
