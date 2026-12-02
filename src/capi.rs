@@ -298,6 +298,12 @@ impl Kof98 {
                 break;
             }
         }
+        // The sound board keeps time even when the 68000 stops polling it (a STOP/wait loop breaks out of
+        // the loop above). KOF '97's driver needs every timer tick to sequence its music; the KOF '97
+        // recompilation needed the same "sync the audio once per frame" fix.
+        if counted < budget {
+            self.mvs.sound.run((budget - counted) as u64);
+        }
         // One frame's worth of cycles have gone by: raise VBlank for the next one, exactly as the
         // CLI's `execute` loop does. Without this the game never advances (it waits for VBlank),
         // and the sprite auto-animation counter never ticks.

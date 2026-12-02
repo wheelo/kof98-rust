@@ -909,7 +909,11 @@ impl Z80 {
         let op = self.fetch(bus);
         let cycles = match op {
             0x40 | 0x48 | 0x50 | 0x58 | 0x60 | 0x68 | 0x70 | 0x78 => {
-                // IN r,(C)
+                // IN r,(C). The bank-select ports need the *high* address byte, which is B for this
+                // form (`IN A,(n)` uses A). Leaving `port_high` stale here made the MVS sound bank
+                // selection read a bank from the previous `IN A,(n)` — i.e. the driver loaded the
+                // wrong music data, the same failure the KOF '97 recompilation hit.
+                self.port_high = self.b;
                 let v = bus.port_in(((self.b as u16) << 8) | self.c as u16);
                 let i = ((op >> 3) & 7) as usize;
                 if i != 6 {

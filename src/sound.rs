@@ -183,6 +183,9 @@ impl Sound {
         if size == 0 {
             return None;
         }
+        // The mask must come from the ROM's size, not from a constant: the KOF '97 recompilation's
+        // "M1 bank-mask" bug was exactly that, and its working code uses `(size - 1) & 0x3FFFF` with no
+        // base offset (the `$0000-$7FFF` window is served separately, below).
         let mask = (size.wrapping_sub(1)) & 0x3FFFF;
         let off = (self.banks[window] & mask as u32) + (addr as u32 & WINDOW_MASK[window] as u32);
         Some(off as usize % size)
