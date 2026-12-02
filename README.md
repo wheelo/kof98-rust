@@ -1,4 +1,4 @@
-# portable-kof98
+# kof98-rust
 
 > **English (this file)** · **[Chinese translation](README_zh.md)**
 
