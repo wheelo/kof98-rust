@@ -1141,6 +1141,15 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             &mvs.sound.ym.reg_values(0, &[0x28, 0x29, 0x2a]),
             mvs.sound.ym.reg_values(1, &[0x00])[0]
         );
+        // What the ADPCM channels actually carry: pan bits 6/7 decide whether a sample reaches a
+        // speaker at all, and the level nibble scales it. "Keyed but silent" lives here.
+        println!(
+            "  ADPCM-A level/pan $08-$0D {:02x?}  start $10-$15 {:02x?}  ADPCM-B $01 {:02x} $1B {:02x}",
+            &mvs.sound.ym.reg_values(1, &[0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d]),
+            &mvs.sound.ym.reg_values(1, &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
+            mvs.sound.ym.reg_values(0, &[0x11])[0],
+            mvs.sound.ym.reg_values(0, &[0x1b])[0]
+        );
     }
     let st = mvs.sound.ym.stats;
     println!(
