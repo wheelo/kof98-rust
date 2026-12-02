@@ -1,5 +1,7 @@
 # portable-kof98
 
+> **English (this file)** · **[Chinese translation](README_zh.md)**
+
 > **A readable Neo Geo MVS board model in Rust, with a native macOS/iOS 4K presentation pipeline.**
 > No game data is shipped: you bring your own cartridge ROM and system ROM.
 
