@@ -50,6 +50,9 @@ pub struct Sound {
     /// Which program addresses the Z80 has executed: intersected with the reply stores it says whether
     /// the driver ever reaches the point where it answers the 68000.
     pub visited: Vec<bool>,
+    /// How many times the driver wrote the first byte of its NMI command table ($FD25). Zero means the
+    /// table was never built, so a dispatched command has nowhere to go.
+    pub fd25_writes: u64,
     ram_fail_seen: bool,
     trace_vec: [bool; 2],
 }
@@ -73,6 +76,7 @@ impl Sound {
             port_out_counts: [0; 256],
             reads: 0,
             visited: vec![false; 0x10000],
+            fd25_writes: 0,
             ram_fail_seen: false,
             trace_vec: [false; 2],
         };
@@ -278,6 +282,9 @@ impl Z80Bus for Sound {
     fn write(&mut self, addr: u16, value: u8) {
         // Only $F800-$FFFF is writable; the rest is program ROM.
         if addr >= 0xF800 {
+            if addr == 0xFD25 {
+                self.fd25_writes += 1;
+            }
             self.ram[(addr as usize) & 0x7FF] = value;
         }
     }
