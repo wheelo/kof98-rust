@@ -283,12 +283,18 @@ static NSString *configPath(void) {
 
     const int w = kof98_native_width(), h = kof98_native_height();
     float dw = (float)target.width, dh = (float)target.height;
-    // The 10:7 arcade picture, letterboxed inside the target (Scaling::destination_rect).
+    // The 10:7 arcade picture, letterboxed inside the target (Scaling::destination_rect) **with a small
+    // inset**. Without it the picture's last scanline sits exactly on the window's bottom edge, so the
+    // game's bottom HUD row looks clipped by the frame (reported as "the bottom edge is cut off"); the
+    // frame is always complete — it was flush, not cropped.
+    const float kInset = 0.02f;                      // 2% of the drawable on every side
+    float availW = dw * (1.0f - 2.0f * kInset);
+    float availH = dh * (1.0f - 2.0f * kInset);
     float srcAspect = (float)w / (float)h;
-    float pw = dh * srcAspect, ph = dh;
-    if (pw > dw) {
-        pw = dw;
-        ph = dw / srcAspect;
+    float pw = availH * srcAspect, ph = availH;
+    if (pw > availW) {
+        pw = availW;
+        ph = availW / srcAspect;
     }
     Uniforms u = {{(float)w, (float)h}, {pw, ph}, {dw, dh}, _filter, _linearLight ? 1u : 0u};
     {   static int logged;
