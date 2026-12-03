@@ -489,16 +489,34 @@ zeroes the sprite list (starting at `$828D`, sprite 141) and the FIX plane simpl
 show. The BIOS writes (`$C110EE`) seen at power-on are the boot clear, which is why the probe is gated.
 
 Disassembling that address needs the **decrypted** program (the file on disk is ciphertext), now available
-as `KOF98_DUMP_PROGRAM=<path>`. It shows `$00A968` is a **zero-filled region** (`0000` decodes as
-`ORI.b #0,D0`), so the recorded PC either caught the CPU executing empty space — a jump into nothing — or
-was mid-instruction. Either way the next change is a short PC *history* around the first blanking write
-rather than a single address. So the blanking happens between those two points, and it is the game
-blanking its own layers, not the palette going away.
+as `KOF98_DUMP_PROGRAM=<path>`. A single PC cannot say how the CPU got there, so the probe keeps a **ring
+of the last eight fetch addresses** (in `cpu.rs`, pushed from `Bus::set_cpu_pc` on every fetch) and prints
+it oldest-first next to the address that blanked the list:
 
-So the renderer is not dropping sprites: **the game stops submitting them** and does not advance the
-scene after the fade. The next step is to find what it waits for: check whether the 68k sits in a spin
-at that moment (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), and whether a "driver ready" handshake on
-the sound side is never answered (`docs/AUDIO.md` records the FM/ADPCM gap).
+```
+[vram] first zero word into sprite Y $828d from pc $00a968  pc history (oldest..newest) [00a85e, 00a860, 00a862, 00a864, 00a866, 00a868, 00a966, 00a968]
+```
+
+That trail is what the single address could not give. The code runs evenly from `$00a85e` to `$00a868`
+and then continues at `$00a966` — ordinary **word-move code**, not an empty run (the earlier "zero-filled
+region" note came from disassembling at a non-instruction boundary). Two one-shot probes close the case:
+
+- `KOF98_VRAM_TRACE=1` now dumps the **whole register file** at the blanking write: `A0=$0010ae72`
+  (source), `A1=$003c0000` (LSPC). The routine streams work RAM at `$10ae70` into VRAM.
+- `KOF98_WATCH_RAM=10ae70` reports who first zeroes that source **after the boot clear**: cartridge
+  `pc $00ad2e`, the `MOVE.L D0,(A0)+` / `DBRA` loop at `$ad2c` that clears 256 bytes at `A5+$2E70`
+  (`$10AE70`).
+
+That loop is inside the **sprite-upload routine** at `$ac76`: it reads a layer-control byte at
+`A5+$2789`, and when the relevant bits say "off" it uploads the cleared block to the sprite-Y window
+(`$8200`) instead of real sprite data. So the blank is the game **deliberately turning the sprite layer
+off** (a transition/black state), not a bad jump or a dropped write. What is left is why it never comes
+back out of that state — the game does not re-enable `A5+$2789` or rebuild `$10AE70`.
+
+So the renderer is not dropping sprites: **the game deliberately blanks its own layers** (gated by the
+`A5+$2789` control byte) and does not come back out of that state. The next step is to find what it waits
+for: whether the 68k sits in a spin then (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), or whether a
+"driver ready" handshake on the sound side is never answered (`docs/AUDIO.md` records the FM/ADPCM gap).
 
 Earlier bugs found on the way there:
 
