@@ -486,8 +486,13 @@ draws 8,898 — the DAC-black count. A write probe (`KOF98_VRAM_TRACE=1`, gated 
 cycles) names the culprit: the first zero into the sprite Y-control block after frame 550 comes from
 **`pc $00A968`**, i.e. **cartridge** code, and no zero is written into the FIX map at all — so the game
 zeroes the sprite list (starting at `$828D`, sprite 141) and the FIX plane simply has nothing left to
-show. Disassembling `$00A968` and its caller is the next step; the BIOS writes (`$C110EE`) seen at power-on
-are the boot clear, which is why the probe is gated. So the blanking happens between those two points, and it is the game
+show. The BIOS writes (`$C110EE`) seen at power-on are the boot clear, which is why the probe is gated.
+
+Disassembling that address needs the **decrypted** program (the file on disk is ciphertext), now available
+as `KOF98_DUMP_PROGRAM=<path>`. It shows `$00A968` is a **zero-filled region** (`0000` decodes as
+`ORI.b #0,D0`), so the recorded PC either caught the CPU executing empty space — a jump into nothing — or
+was mid-instruction. Either way the next change is a short PC *history* around the first blanking write
+rather than a single address. So the blanking happens between those two points, and it is the game
 blanking its own layers, not the palette going away.
 
 So the renderer is not dropping sprites: **the game stops submitting them** and does not advance the
