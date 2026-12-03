@@ -545,10 +545,14 @@ MAME cross-check still needs MAME or a reference memory dump.
 (timer) stay 0 through 6000 frames even after scripted coin+start, while the M1 cycles its channel
 pointers — so the black stretches are attract transitions and BGM never queues because no match starts.
 
-So the renderer is not dropping sprites: **the game is blanking its own layers** and does not come back
-out of that state; the exact gate is still open. The next step is to find what it waits
-for: whether the 68k sits in a spin then (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), or whether a
-"driver ready" handshake on the sound side is never answered (`docs/AUDIO.md` records the FM/ADPCM gap).
+**Resolved by rendering actual frames.** `run --input <script> --shot frame.png` applies the input
+script by VBlank and writes the picture. With a scripted `coin` + `start`, the captures come out in order:
+the **CONTROLS** screen, the **ADVANCED** tutorial, the **EXTRA** tutorial — real KOF '98 screens with the
+logo, portraits and move lists. (At the same time `$10A786`/`$10A83A` stay 0 because no *match* has begun
+— the game is in the menu flow, not a fight.) So the core **renders and advances correctly**; the earlier
+"black frame / stops submitting sprites" reading was a misdiagnosis of attract/transition frames, not a
+renderer or CPU bug. Reaching an actual match needs full menu navigation (mode → 3 character picks →
+order), which a start-spam script does not complete.
 
 Earlier bugs found on the way there:
 
