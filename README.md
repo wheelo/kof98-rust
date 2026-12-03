@@ -539,6 +539,12 @@ missing link is the command that calls `$0745` with a descriptor.
 ~485 bytes differ, all animation/sprite scratch — no single state byte flips, consistent with (A). A true
 MAME cross-check still needs MAME or a reference memory dump.
 
+`docs/REFERENCE-RAM-MAP.md` records the address map extracted from zengfr/romhack's MAME cheat files
+(in-match flag, layer/portrait flags, the `$FD89` vs `$FDE0` BGM pointer, the M1 code map). Using it,
+`KOF98_STATE_EVERY=<n>` shows the game keeps looping **attract**: `$10A786` (in match) and `$10A83A`
+(timer) stay 0 through 6000 frames even after scripted coin+start, while the M1 cycles its channel
+pointers — so the black stretches are attract transitions and BGM never queues because no match starts.
+
 So the renderer is not dropping sprites: **the game is blanking its own layers** and does not come back
 out of that state; the exact gate is still open. The next step is to find what it waits
 for: whether the 68k sits in a spin then (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), or whether a
