@@ -482,7 +482,12 @@ goes **fully black and stays** (measured at 40 s and 50 s: only `#000000` and th
 | The palette was cleared | **it is not**: `palette 3013/16384` entries at frame 550 and `3454/16384` at 625, `palette_bank=0`. The frame renders *index 0* everywhere (the DAC's (4,4,4)), i.e. nothing is drawn on top of the backdrop |
 
 Transition measured: frame ~550 (110M cycles) still draws the full 71,680 pixels; frame ~625 (125M)
-draws 8,898 — the DAC-black count. So the blanking happens between those two points, and it is the game
+draws 8,898 — the DAC-black count. A write probe (`KOF98_VRAM_TRACE=1`, gated to fire only after 110M
+cycles) names the culprit: the first zero into the sprite Y-control block after frame 550 comes from
+**`pc $00A968`**, i.e. **cartridge** code, and no zero is written into the FIX map at all — so the game
+zeroes the sprite list (starting at `$828D`, sprite 141) and the FIX plane simply has nothing left to
+show. Disassembling `$00A968` and its caller is the next step; the BIOS writes (`$C110EE`) seen at power-on
+are the boot clear, which is why the probe is gated. So the blanking happens between those two points, and it is the game
 blanking its own layers, not the palette going away.
 
 So the renderer is not dropping sprites: **the game stops submitting them** and does not advance the
