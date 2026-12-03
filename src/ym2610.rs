@@ -152,8 +152,12 @@ pub struct Ym2610 {
     /// reports, and the IRQ line follows (flag && enabled).
     timer_a_due: Option<u64>,
     timer_b_due: Option<u64>,
-    timer_a_period: u64,
-    timer_b_period: u64,
+    pub timer_a_period: u64,
+    pub timer_b_period: u64,
+    /// ADPCM status port (`& 3 == 2`): bit 7 = live EOS, bit 6 a copy of it (ymfm keeps both).
+    eos_status: u8,
+    /// Which EOS bits the status port exposes; `$1C` writes mask them (`~data & 0xBF`) and clear them.
+    flag_mask: u8,
     /// Timer A's raw programming ($24 high 8 bits, $25 low 2): OPN-B keeps the period here, not in
     /// $30/$31 (those are FM DT/MULT).
     timer_a_hi: u8,
@@ -193,6 +197,8 @@ impl Ym2610 {
             timer_b_due: None,
             timer_a_period: 4_096,
             timer_b_period: 16_384,
+            eos_status: 0,
+            flag_mask: 0xBF,
             timer_a_hi: 0,
             timer_a_lo: 0,
             timer_a_enabled: false,
@@ -274,6 +280,12 @@ impl Ym2610 {
             }
             0x26 => self.timer_b_period = (256u64.saturating_sub(value as u64)) * 64,
             // $20-$2F FM, $30+ already handled above where they are timers, $40-$BF FM.
+            0x1C => {
+                // EOS flag reset (ymfm `ym2610::write_data`): the written bits mask and clear the ADPCM
+                // status. KOF '98 writes this constantly while it waits for a segment to finish.
+                self.flag_mask = !value & 0xBF;
+                self.eos_status &= !(value & 0xBF);
+            }
             0x20..=0x27 => {} // LFO / timer control (separately handled above)
             0x28..=0x2A => {
                 // OPN key on/off. The four low bits key the four slots of the low channel, the four high
@@ -359,6 +371,10 @@ impl Ym2610 {
     pub fn status(&mut self, port: u8, cycles: u64) -> u8 {
         // Expire anything that is due *now* so a status poll sees it even between ticks.
         let _ = self.tick(cycles);
+        // Port 2 is the ADPCM status port (ymfm `ym2610::read_status_hi`).
+        if port & 3 == 2 {
+            return self.eos_status & self.flag_mask;
+        }
         let mut v = 0u8;
         if self.timer_a_flag {
             v |= 0x01;
@@ -772,6 +788,11 @@ impl Ym2610 {
                 b.address = restart;
             } else {
                 b.playing = false;
+                // ymfm reports a finished ADPCM-B channel through the ADPCM status port: bit 7 is the
+                // live EOS (mirrored into bit 6), and the driver waits for it before starting the next
+                // segment. Without it the KOF '98 driver polled EOS ~57k times, re-writing $1C and $10
+                // forever and never programming an instrument.
+                self.eos_status |= 0xC0;
                 return 0;
             }
         }
