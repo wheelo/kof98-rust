@@ -514,11 +514,13 @@ probe corrects that: `KOF98_WATCH_CHANGE=10a789 KOF98_WATCH_MASK=03` shows the l
 layer-disable. Watching the buffer directly (`KOF98_WATCH_CHANGE=10ae70`) shows `$ad2e` clearing it and
 `$0062fc` rebuilding it **every frame**, continuing past 130M.
 
-So the sprite data is still being submitted; what is open is *which* sprite entries stop (the first one
-does not) and whether the game is idling in a transition. The tools to answer that are now in place:
-`KOF98_VRAM_TRACE=1` (PC ring + whole register file at the blanking write), `KOF98_WATCH_RAM=<hex>`
-(PC that zeroes a work-RAM address) and `KOF98_WATCH_CHANGE=<hex>` with `KOF98_WATCH_MASK` /
-`KOF98_WATCH_FROM` (every change of a work-RAM byte, masked, after a cycle).
+So the sprite data is still being submitted, and a PC-page histogram (`KOF98_PC_SAMPLE=<frame>`) shows
+the CPU is **not hung**: at frames 560/600/700 ~78% of steps sit in `$00a1xx`, the main loop's per-frame
+busy-wait — `TST.B (A5+$2785)` / `BEQ $a142` at `$a142`, which exits when the vblank handler sets
+`A5+$2785` and then uploads sprites (`$a4a0`, `$a6b6`). So the black frame is game *state*, not a stalled
+CPU. What is still open is why that state renders black (and never queues BGM). Tools now in place:
+`KOF98_VRAM_TRACE=1` (PC ring + whole register file at the blanking write), `KOF98_WATCH_RAM=<hex>`,
+`KOF98_WATCH_CHANGE=<hex>` (`KOF98_WATCH_MASK` / `KOF98_WATCH_FROM`) and `KOF98_PC_SAMPLE=<frame>`.
 
 So the renderer is not dropping sprites: **the game is blanking its own layers** and does not come back
 out of that state; the exact gate is still open. The next step is to find what it waits
