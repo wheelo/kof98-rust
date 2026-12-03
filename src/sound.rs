@@ -209,7 +209,7 @@ impl Sound {
         self.z80_clock_accum += clocks_68k;
         let target = self.z80_clock_accum / Z80_CLOCK_DIVISOR;
         let mut guard = 0u32;
-        while self.z80.cycles < target && guard < 64 {
+        while self.z80.cycles < target && guard < 4_000 {
             guard += 1;
             // The sound chip's timers run on Z80 clocks and raise the interrupt the driver's main
             // loop waits for. Ticking them here (rather than on a status read) is what lets the

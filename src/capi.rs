@@ -121,6 +121,10 @@ pub struct Kof98 {
     idle_reason: Option<String>,
     /// Keeps the C string handed to presenters alive (see `kof98_idle_reason`).
     idle_reason_c: Vec<Vec<u8>>,
+    /// The frame's audio, generated **in chunks while the 68000 runs** rather than once at the end: a
+    /// register write then takes effect within ~0.3 ms instead of at the frame boundary (16.7 ms), which
+    /// is what the reference implementation does by generating samples before every write.
+    pcm: Vec<i16>,
     pub frames: u64,
     /// Which cartridge was loaded, for the presenter's title and the audio path.
     pub game: Game,
@@ -230,6 +234,7 @@ impl Kof98 {
             script,
             idle_reason: None,
             idle_reason_c: Vec::new(),
+            pcm: Vec::new(),
         })
     }
 
@@ -252,6 +257,12 @@ impl Kof98 {
             self.pad_bits = bits;
         }
         let mut counted = 0u32;
+        // Audio is generated in small chunks while the 68000 runs, so a register write lands within a
+        // fraction of a millisecond instead of at the frame boundary.
+        self.pcm.clear();
+        let mut audio_done = 0u32;
+        const AUDIO_CHUNK: u32 = 4_000; // ~0.33 ms of 68k clocks
+        const CYCLES_PER_48K_SAMPLE: u32 = 250; // 12 MHz / 48 kHz
         while counted < budget {
             match self.cpu.step(&mut self.mvs) {
                 Ok(cycles) => {
@@ -297,12 +308,28 @@ impl Kof98 {
             if self.cpu.is_paused() {
                 break;
             }
+            // Turn the cycles that have gone by into samples, in bounded chunks.
+            while counted - audio_done >= AUDIO_CHUNK {
+                let n = (counted - audio_done) / CYCLES_PER_48K_SAMPLE;
+                if n == 0 {
+                    break;
+                }
+                let chunk = self.mvs.render_audio(&self.set, n as usize);
+                self.pcm.extend_from_slice(&chunk);
+                audio_done += n * CYCLES_PER_48K_SAMPLE;
+            }
         }
         // The sound board keeps time even when the 68000 stops polling it (a STOP/wait loop breaks out of
         // the loop above). KOF '97's driver needs every timer tick to sequence its music; the KOF '97
         // recompilation needed the same "sync the audio once per frame" fix.
         if counted < budget {
             self.mvs.sound.run((budget - counted) as u64);
+        }
+        // Flush the tail the last chunk did not cover.
+        let rest = budget.saturating_sub(audio_done) / CYCLES_PER_48K_SAMPLE;
+        if rest > 0 {
+            let chunk = self.mvs.render_audio(&self.set, rest as usize);
+            self.pcm.extend_from_slice(&chunk);
         }
         // One frame's worth of cycles have gone by: raise VBlank for the next one, exactly as the
         // CLI's `execute` loop does. Without this the game never advances (it waits for VBlank),
@@ -367,6 +394,7 @@ impl Kof98 {
             script: None,
             idle_reason: None,
             idle_reason_c: Vec::new(),
+            pcm: Vec::new(),
         }
     }
 
@@ -607,7 +635,7 @@ pub unsafe extern "C" fn kof98_audio_render(
         return -1;
     }
     let state = &mut *ctx;
-    let pcm = state.mvs.render_audio(&state.set, frames as usize);
+    let pcm = state.pcm.clone();
     let n = pcm.len().min(frames as usize * 2);
     std::ptr::copy_nonoverlapping(pcm.as_ptr(), out, n);
     if n < frames as usize * 2 {
