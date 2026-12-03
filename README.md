@@ -522,6 +522,23 @@ CPU. What is still open is why that state renders black (and never queues BGM). 
 `KOF98_VRAM_TRACE=1` (PC ring + whole register file at the blanking write), `KOF98_WATCH_RAM=<hex>`,
 `KOF98_WATCH_CHANGE=<hex>` (`KOF98_WATCH_MASK` / `KOF98_WATCH_FROM`) and `KOF98_PC_SAMPLE=<frame>`.
 
+Three follow-ups (A/B/C):
+
+- **(A) state at the black frame.** `KOF98_SNAP_AT=<frame>` dumps the key state: at frames 550/600/700/900
+the mode bytes `A5+$2785..$2788` are identical (`00 00 00 04`), while VRAM shows every sprite x-control
+parked (`SCB3` all non-zero, i.e. `$be00` = x 380) and `SCB1` (y) shrinking 7142 → 3850, and `$3070`
+changes at 900. So the game **parks every sprite off-screen** and keeps running — the black is that, not a
+hung CPU or a cleared flag.
+- **(B) sound handshake.** The M1 NMI at `$0066` queues each non-`1`/`3` command byte into a table at
+`$FD25[]`; a dispatcher at `$0175` routes `cmd≥$20 → $0D6B`, op2 → `$01A4 → JP $10E5`, op3 → `$01D3`. The
+"start an ADPCM-B segment" routine at `$0745–$0798` writes YM `$12–$15` and fills `$FA1D` (countdown) /
+`$FA1E` (pointer) from an IX descriptor. `$FA1D` is 0 at the end, so that routine is never entered: the
+missing link is the command that calls `$0745` with a descriptor.
+- **(C) baseline.** No MAME is available here, so the cross-check is a *self*-baseline:
+`KOF98_SNAP_AT=<frame> KOF98_SNAP_PATH=<file>` writes work RAM at a frame. Diffing 550 vs 700 shows only
+~485 bytes differ, all animation/sprite scratch — no single state byte flips, consistent with (A). A true
+MAME cross-check still needs MAME or a reference memory dump.
+
 So the renderer is not dropping sprites: **the game is blanking its own layers** and does not come back
 out of that state; the exact gate is still open. The next step is to find what it waits
 for: whether the 68k sits in a spin then (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), or whether a
