@@ -336,7 +336,7 @@ impl Ym2610 {
         if let Some(due) = self.timer_a_due {
             if cycles >= due {
                 self.timer_a_flag = true;
-                self.timer_a_due = Some(cycles + self.timer_a_period.max(1));
+                self.timer_a_due = Some(due + self.timer_a_period.max(1));
                 if self.timer_a_enabled {
                     fired = true;
                 }
@@ -345,7 +345,7 @@ impl Ym2610 {
         if let Some(due) = self.timer_b_due {
             if cycles >= due {
                 self.timer_b_flag = true;
-                self.timer_b_due = Some(cycles + self.timer_b_period.max(1));
+                self.timer_b_due = Some(due + self.timer_b_period.max(1));
                 if self.timer_b_enabled {
                     fired = true;
                 }

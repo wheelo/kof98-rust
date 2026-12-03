@@ -53,6 +53,9 @@ pub struct Sound {
     /// How many times the driver wrote the first byte of its NMI command table ($FD25). Zero means the
     /// table was never built, so a dispatched command has nowhere to go.
     pub fd25_writes: u64,
+    /// 68k cycles handed to the sound board so far; the Z80 target is `z80_clock_accum / 3`. Accumulating
+    /// here (instead of adding to `z80.cycles` per call) keeps the Z80 clock in step with the 68k one.
+    z80_clock_accum: u64,
     ram_fail_seen: bool,
     trace_vec: [bool; 2],
 }
@@ -77,6 +80,7 @@ impl Sound {
             reads: 0,
             visited: vec![false; 0x10000],
             fd25_writes: 0,
+            z80_clock_accum: 0,
             ram_fail_seen: false,
             trace_vec: [false; 2],
         };
@@ -198,10 +202,12 @@ impl Sound {
     /// Run the Z80 for `clocks` (68k clocks), i.e. a third as many Z80 clocks. Returns the Z80
     /// clocks actually executed. The instruction budget bounds a bad program.
     pub fn run(&mut self, clocks_68k: u64) -> u64 {
-        // The Z80 runs at a third of the 68000 clock. Each call advances it by that many clocks,
-        // bounded by a guard so a broken program cannot hang the board.
-        let budget = clocks_68k / Z80_CLOCK_DIVISOR;
-        let target = self.z80.cycles + budget.max(1);
+        // The Z80 runs at a third of the 68000 clock. `target` is an *accumulated* Z80 clock: callers hand
+        // in 68k cycles per instruction (a few at a time), so deriving the target from `z80.cycles` each
+        // call let rounding (`budget.max(1)`) inflate the clock and made the YM timers fire ~5x too often
+        // (measured 74,299 timer IRQs where the programmed period implies ~14,900).
+        self.z80_clock_accum += clocks_68k;
+        let target = self.z80_clock_accum / Z80_CLOCK_DIVISOR;
         let mut guard = 0u32;
         while self.z80.cycles < target && guard < 64 {
             guard += 1;
