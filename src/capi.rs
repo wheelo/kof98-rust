@@ -153,6 +153,16 @@ impl Kof98 {
             Ok(set) => set,
             Err(first) => RomSet::load_game(&dir, other).map_err(|_| first).ok()?,
         };
+        // Diagnostics: `KOF98_DUMP_PROGRAM=<path>` writes the *decrypted* program, which is what the
+        // 68k actually executes. The file on disk is ciphertext for KOF '98, so a disassembly of
+        // `p1.bin` shows zeros — this dump is what `scripts/dis68k.py` needs.
+        if let Ok(path) = std::env::var("KOF98_DUMP_PROGRAM") {
+            if !path.is_empty() {
+                if std::fs::write(&path, &set.program).is_ok() {
+                    log_line(&format!("wrote the decrypted program to {path}"));
+                }
+            }
+        }
         let mut mvs = Mvs::from_set(&set);
         let mut cpu = M68k::new();
         cpu.reset(&mut mvs);
