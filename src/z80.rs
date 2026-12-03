@@ -83,6 +83,10 @@ pub struct Z80 {
     pub nmi_pending: bool,
     /// Set when a maskable interrupt is pending; taken between instructions when IFF1 is set.
     pub irq_pending: bool,
+    /// How many maskable interrupts have actually been taken, and how many NMIs. Diagnostics: a driver
+    /// that parks in `JP $FFFD` only does work from interrupts, so zero here means silence by construction.
+    pub irq_taken: u64,
+    pub nmi_taken: u64,
     /// Z80 clocks executed so far.
     pub cycles: u64,
 }
@@ -125,6 +129,8 @@ impl Z80 {
             port_high: 0,
             nmi_pending: false,
             irq_pending: false,
+            irq_taken: 0,
+            nmi_taken: 0,
             cycles: 0,
         }
     }
@@ -309,6 +315,7 @@ impl Z80 {
     pub fn step(&mut self, bus: &mut impl Z80Bus) -> Result<u32, Z80Error> {
         if self.nmi_pending {
             self.nmi_pending = false;
+            self.nmi_taken += 1;
             self.take_nmi(bus);
             return Ok(11);
         }
@@ -316,6 +323,7 @@ impl Z80 {
         // at $0038, which is what the MVS sound drivers expect from the YM2610's timer.
         if self.irq_pending && self.iff1 {
             self.irq_pending = false;
+            self.irq_taken += 1;
             self.halted = false;
             self.iff1 = false;
             self.iff2 = false;
