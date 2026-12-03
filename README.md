@@ -507,14 +507,21 @@ region" note came from disassembling at a non-instruction boundary). Two one-sho
   `pc $00ad2e`, the `MOVE.L D0,(A0)+` / `DBRA` loop at `$ad2c` that clears 256 bytes at `A5+$2E70`
   (`$10AE70`).
 
-That loop is inside the **sprite-upload routine** at `$ac76`: it reads a layer-control byte at
-`A5+$2789`, and when the relevant bits say "off" it uploads the cleared block to the sprite-Y window
-(`$8200`) instead of real sprite data. So the blank is the game **deliberately turning the sprite layer
-off** (a transition/black state), not a bad jump or a dropped write. What is left is why it never comes
-back out of that state — the game does not re-enable `A5+$2789` or rebuild `$10AE70`.
+That loop is inside the **sprite-upload routine** at `$ac76`, which reads a control byte at `A5+$2789`.
+The first reading was "the game turns the sprite layer off and never re-enables it", but a follow-up
+probe corrects that: `KOF98_WATCH_CHANGE=10a789 KOF98_WATCH_MASK=03` shows the layer-enable low bits
+(`byte & 3`) are `03` from cycle ~84.7M all the way to ~486M — so the ~frame-625 black frame is **not** a
+layer-disable. Watching the buffer directly (`KOF98_WATCH_CHANGE=10ae70`) shows `$ad2e` clearing it and
+`$0062fc` rebuilding it **every frame**, continuing past 130M.
 
-So the renderer is not dropping sprites: **the game deliberately blanks its own layers** (gated by the
-`A5+$2789` control byte) and does not come back out of that state. The next step is to find what it waits
+So the sprite data is still being submitted; what is open is *which* sprite entries stop (the first one
+does not) and whether the game is idling in a transition. The tools to answer that are now in place:
+`KOF98_VRAM_TRACE=1` (PC ring + whole register file at the blanking write), `KOF98_WATCH_RAM=<hex>`
+(PC that zeroes a work-RAM address) and `KOF98_WATCH_CHANGE=<hex>` with `KOF98_WATCH_MASK` /
+`KOF98_WATCH_FROM` (every change of a work-RAM byte, masked, after a cycle).
+
+So the renderer is not dropping sprites: **the game is blanking its own layers** and does not come back
+out of that state; the exact gate is still open. The next step is to find what it waits
 for: whether the 68k sits in a spin then (`TOTK_DUMP_AFTER` thread stacks + `hletrace`), or whether a
 "driver ready" handshake on the sound side is never answered (`docs/AUDIO.md` records the FM/ADPCM gap).
 
