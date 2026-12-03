@@ -25,7 +25,8 @@ every line that touches ROM data or pixels is in this repository.
 | The BIOS boot, stage by stage | [`docs/BIOS-BOOT.md`](docs/BIOS-BOOT.md) |
 | 4K pipeline details | [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md) |
 | Audio (YM2610) status | [`docs/AUDIO.md`](docs/AUDIO.md) |
-| Audio: the ten bugs between "silent" and audible | [`docs/AUDIO-FIXES.md`](docs/AUDIO-FIXES.md) |
+| Audio: the twelve bugs between "silent" and audible | [`docs/AUDIO-FIXES.md`](docs/AUDIO-FIXES.md) |
+| Work RAM cross-checked against the KOF '97 cheat table | [`docs/RAM-CROSSCHECK.md`](docs/RAM-CROSSCHECK.md) |
 | HD tile atlases (replacing art) | [`docs/HD-ATLAS.md`](docs/HD-ATLAS.md) |
 | GitHub repository checklist (description, topics, branches, releases) | [`docs/GITHUB-SETUP.md`](docs/GITHUB-SETUP.md) |
 | Change log | [`CHANGELOG.md`](CHANGELOG.md) |
