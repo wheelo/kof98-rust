@@ -479,6 +479,11 @@ goes **fully black and stays** (measured at 40 s and 50 s: only `#000000` and th
 | The palette is on the empty half | `palette_bank=0`, `palette 3454/16384 entries set` |
 | The board stopped | after 235M cycles: VRAM 20347 words, sprite anim counter 7 — the 68k is still running |
 | The game blanked the sprite list | in that frame every `x-ctl` is `0xbe00` (x=380) and every `y-ctl` is 0 — **all sprites are parked off screen**, which is what a game writes when it clears the list |
+| The palette was cleared | **it is not**: `palette 3013/16384` entries at frame 550 and `3454/16384` at 625, `palette_bank=0`. The frame renders *index 0* everywhere (the DAC's (4,4,4)), i.e. nothing is drawn on top of the backdrop |
+
+Transition measured: frame ~550 (110M cycles) still draws the full 71,680 pixels; frame ~625 (125M)
+draws 8,898 — the DAC-black count. So the blanking happens between those two points, and it is the game
+blanking its own layers, not the palette going away.
 
 So the renderer is not dropping sprites: **the game stops submitting them** and does not advance the
 scene after the fade. The next step is to find what it waits for: check whether the 68k sits in a spin
