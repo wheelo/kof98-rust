@@ -158,6 +158,27 @@ The loop bound was a hang guard, but it also truncated a large catch-up — the 
 the sound board when the 68000 stalls (a `STOP`/wait breaks the tick loop). Raised to 4,000: still a
 guard, no longer a silent shortfall.
 
+## Where the music would come from (mapped, not yet audible)
+
+After the EOS fix the driver advances one segment and stops, so the remaining question is *who starts the
+next one*. Disassembly of the cartridge M1 answers it:
+
+```asm
+0066:  NMI (command). CP $03 -> $0DC9, CP $01 -> $0DBB, else cache + reply.
+0DBB:  command 1 -> LD SP,$FFFC / LD HL,$0E20 / PUSH HL / RETN   (restart at $0E20)
+0DC9:  command 3 -> ... / LD HL,$0FFE / ...                      ($0FFE is a reset: JP $0000)
+0E20:  init: clear state, write YM regs via $26AE/$26C9, reply 1,
+        then build "JP $FFFD" at $FFFD and park there.
+0038:  timer ISR -> JP $194C
+194C:  IN A,($04)/IN A,($06) -> $FD13/$FD14; bit7 (EOS) -> CALL $0799;
+       bit5 -> CALL $0306; then per-channel bits with LD B,$05/$04
+```
+
+So the sequencer is entirely interrupt-driven: `$0038` polls the chip and `$0799` handles a finished
+segment. Measured after the EOS fix: `ADPCM-B key-ons = 1` in a 50-second run and per-second peaks show a
+single hit around 18 s, silence either side. **The next probe belongs inside `$0799`** (does it start the
+next segment?) and inside `$0306`; until that chain is walked, BGM stays silent by construction.
+
 ## What is still open
 
 - The mix is audible but **has not been listened to**; whether a full BGM sequence plays, or only the
