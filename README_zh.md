@@ -116,9 +116,10 @@ ROM 集**不包含**、也永远不会包含。`verify` 会打印每一部分的
 `--roms` / `KOF98_ROMS` / app 的 `Application Support` 目录指向**你自己**的目录。
 
 **有 ROM 就保证 4K 画面吗？** 解码与放大是保证的：一份**匹配**的集合（尺寸/CRC 校验通过）会被解码成
-真实的 320×224 帧，并确定性地在线性光里放大到 3840×2160。但「4K 能用」不等于「游戏能玩了」：4K 路径
-过滤的是一张**合成好的**帧，而游戏必须跑到足够远才能合成出来。现在它能跑到 attract、选人、排序，
-并进入真实对局（见上表，v0.2.0 起）。完整启动流程见 `docs/BIOS-BOOT.md`。
+真实的 320×224 帧，并确定性地在线性光里放大到 3840×2160。而且合成的帧是真实内容：投币 + 开始能进入真实对局，
+`KOF98_SHOTS` 会把这些帧渲染出来，并与 MAME 逐像素比对（`scripts/frame-compare.py`）：标题帧
+**99.20% 逐字节相同**，`BATTLE IN` 左侧面板 **100%**。见 `docs/PICTURE-4K.md` §8 与
+`games/kof/BIOS-BOOT.md` 的完整启动流程。
 
 ## 4K @ 120 fps：是量出来的，不是声称的
 
@@ -303,8 +304,8 @@ powershell -ExecutionPolicy Bypass -File app\windows\build.ps1 -Roms C:\path\to\
 * [`docs/PICTURE-4K.md`](docs/PICTURE-4K.md) —— 320×224 → 4K 管线细节。
 * [`docs/HD-ATLAS.md`](docs/HD-ATLAS.md) —— **L3**：用更高分辨率的索引图替换卡带图块、`HDT1` 容器、
   输入脚本格式、逐帧审核清单。
-* [`docs/AUDIO.md`](docs/AUDIO.md) —— YM2610 模型：寄存器映射、哪些与 `ymfm` 一致、哪些只是功能正确，
-  以及为什么整机回放是静音（问题在驱动，不在芯片）。
+* [`docs/AUDIO.md`](docs/AUDIO.md) —— YM2610 模型：寄存器映射，以及四个声源 + LFO 现在为何与 `ymfm`
+  **逐样本一致**（`scripts/ymfm-bit-exact.py`）。
 * [`docs/neogeo-colors-animation-shaders.md`](docs/neogeo-colors-animation-shaders.md) —— **Neo Geo 颜色**
   （真实 DAC 格式，不是 5:5:4）、**角色动画**（逐帧精灵表、SCB1–4、sticky、缩放表、调色板技巧）、
   **着色器设计**。
@@ -387,6 +388,7 @@ src/main.rs     二进制入口
 目前可直接使用：ROM 校验、FIX 层与**精灵层**渲染（真机寻址 + `000-lo.lo` 缩放表 + 自动动画）、
 4K 上采样与 PNG 输出、YM2610 的 SSG/FM/ADPCM-A/ADPCM-B 合成（`src/ym2610.rs`，有单测）、
 68000 解释器（覆盖 MVS 实际用到的全部指令，含 BCD/MOVEP/位操作组）、看门狗与中断模型。
-已端到端跑通：BIOS 全自检 → 反盗版检查 → attract 与演示对战 → 投币进 MODE SELECT（KOF '97）。
-尚未完成：驱动侧的「播放」命令（所以整机回放是静音，见 `docs/AUDIO.md`）、与 MAME 的逐帧对比。
+已端到端跑通：BIOS 全自检 → 反盗版检查 → attract 与演示对战 → 投币进 MODE SELECT（KOF '97）→
+真实对局。声音全程可闻，四个声源与 LFO 都与 `ymfm` 逐样本 bit-exact；画面已与 MAME 逐像素比对
+（标题帧 99.20%，`BATTLE IN` 左侧面板 100%，见 `docs/PICTURE-4K.md` §8）。
 详见[状态](#状态)表 —— 文档里不会把没做到的说成已实现。

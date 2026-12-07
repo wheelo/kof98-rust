@@ -132,9 +132,10 @@ point it at **your** directory with `--roms` / `KOF98_ROMS` / the app's `Applica
 
 **Does a ROM guarantee a 4K picture?** Decoding and upscaling do: a *matching* set (sizes/CRC check
 out) is decoded to the true 320x224 frame and scaled to 3840x2160 in linear light, deterministically.
-But “4K works” is not “the game plays yet”: the 4K path filters a *composed* frame, and the game has
-to run far enough to compose one. It currently stops in its early init (see below), so `tiles`/`compare`
-show 4K cartridge art, not live gameplay. See `games/kof/BIOS-BOOT.md` for the full boot walk-through.
+And the composed frame is the real thing: a coin + START reaches a live match, `KOF98_SHOTS` renders
+those frames, and they are compared against MAME pixel by pixel (`scripts/frame-compare.py`): **99.20 %
+byte-identical** on the title screen and **100 %** on the `BATTLE IN` left panel. See `docs/PICTURE-4K.md`
+§8 and `games/kof/BIOS-BOOT.md` for the boot walk-through.
 
 ## 4K at 120 fps: measured, not claimed
 
@@ -462,11 +463,12 @@ exits early).
 
 **Where it stops now:** the cartridge runs its **attract mode** (`INSERT COIN`, a demo match with its
 timer `TIME 20`, the character/ranking screen with **sprite portraits** and the KOF logo), and a
-scripted coin + START is accepted — the game goes on to **MODE SELECT** (`ADVANCED` / `EXTRA`). The
-sprites' **auto-animation** is implemented too (`$3C0006`: speed, disable bit, counter substituted into
-tile codes; KOF '97 runs it at speed 8), though the attract/menu screens happen not to use it. What is
-still missing: the sound driver never starts playing (`docs/AUDIO.md` says exactly what is missing), and there is no
-MAME frame-by-frame comparison yet.
+scripted coin + START is accepted — the game goes on to **MODE SELECT** (`ADVANCED` / `EXTRA`) and into a
+**live match**. The sprites' **auto-animation** is implemented (`$3C0006`: speed, disable bit, counter
+substituted into tile codes; KOF '97 runs it at speed 8), and the attract/select screens do animate every
+frame (measured: 94.74 % identical one frame apart), so a pixel comparison there is limited by phase.
+The sound side plays throughout — see `docs/AUDIO-FIXES.md` — and the picture has been compared against
+MAME (`docs/PICTURE-4K.md` §8).
 
 **2026-12-07, resolved: the black screen was a CPU decode bug.** The group-0 dispatcher treated every opcode
 with bit 8 set as `MOVEP`. `MOVEP` is only identified by bit 8 **and** mode `001`
@@ -750,6 +752,7 @@ in `src/ym2610.rs` (unit-tested), the 68000 interpreter (every instruction the M
 including BCD, MOVEP and the bit-operation group), and the watchdog / interrupt model.
 Reached end to end: full BIOS self-test → anti-piracy check → attract screens and the demo match →
 coin + start into MODE SELECT (KOF '97).
-Still open: a frame-by-frame comparison against MAME. The full-board replay is no longer silent: the
-sound driver plays through the whole session (attract, the match, and the post-round song) once the
-ROM-bank-select bug is fixed — see `docs/AUDIO-EVENTS.md` §19. Nothing here claims more than it does.
+Still open: nothing on the picture — it has been compared against MAME pixel by pixel (title screen
+99.20 %, `BATTLE IN` left panel 100 %, `docs/PICTURE-4K.md` §8) — and the sound plays through the whole
+session once the ROM-bank-select bug is fixed (`docs/AUDIO-EVENTS.md` §19), with every generator now
+bit-exact against `ymfm` (`docs/AUDIO-FIXES.md`). Nothing here claims more than it does.
