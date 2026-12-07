@@ -818,6 +818,57 @@ mod tests {
     /// before the write, the bottom half the colour after it. That is exactly what a hit flash or a
     /// transformation does on the hardware, and it is only correct with per-scanline rendering.
     #[test]
+    fn the_fix_layer_starts_at_raster_line_vbend() {
+        // The visible window is raster lines `VBEND`.., so FIX row 0 (raster 0..7) is *above* the
+        // screen and FIX row `VBEND / 8` = 2 is the first visible one. Rendering from raster 0 put the
+        // whole picture 16 lines low; nothing pinned the origin, so the bug survived until the MAME
+        // comparison (`docs/PICTURE-4K.md` §8) showed the picture was 16 lines down.
+        assert_eq!(VBEND, 0x10, "MAME neogeo_spr.h: NEOGEO_VBEND");
+        let mut vram = vec![0u16; VRAM_WORDS];
+        // Every FIX cell defaults to tile 3 (all-transparent), so only the two cells set below draw.
+        for col in 0..(SCREEN_W as usize / 8) {
+            for row in 0..32usize {
+                vram[VRAM_FIX as usize + col * 32 + row] = 0x0003;
+            }
+        }
+        // Column 0, FIX row 0 -> tile 0 (white), FIX row 2 -> tile 1 (blue).
+        vram[VRAM_FIX as usize + 0 * 32 + 0] = 0x0000;
+        vram[VRAM_FIX as usize + 0 * 32 + 2] = 0x0001;
+        let mut fix = vec![0u8; 32 * 4];
+        for b in &mut fix[0..32] {
+            *b = 0x11; // tile 0: every pixel index 1
+        }
+        for b in &mut fix[32..64] {
+            *b = 0x22; // tile 1: every pixel index 2
+        }
+        // tile 2 and tile 3 stay zeroed: index 0, i.e. transparent.
+        let mut palette = vec![0u16; 16 * 16];
+        palette[1] = 0x7FFF; // white
+        palette[2] = 0x000F; // blue (the low nibble is the blue gun's MSBs)
+        let lspc = Lspc::new();
+        let frame = lspc.render(&vram, &palette, &fix, &[]);
+
+        let white = [255, 255, 255, 255];
+        let blue = [0, 0, 247, 255];
+        // Output row 0 comes from raster line 16 = FIX row 2, so it is blue, not white.
+        assert_eq!(
+            frame.get(0, 0),
+            blue,
+            "output row 0 must sample raster line VBEND"
+        );
+        // FIX row 0 is entirely off-screen: no white anywhere in the first 8 output rows.
+        for y in 0..8usize {
+            for x in 0..320usize {
+                assert_ne!(
+                    frame.get(x, y),
+                    white,
+                    "FIX row 0 lies above the visible window but was drawn at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_palette_write_affects_only_the_lines_after_it() {
         let mut lspc = Lspc::new();
         let mut vram = vec![0u16; 0x10000];
