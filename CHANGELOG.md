@@ -34,6 +34,16 @@ On a static title frame the two are **99.20 % byte-identical** (they were 0.47 %
   distinguishes "different picture" from "same picture, offset".
 - `KOF98_LAYERS=sprites|fix` — draw one layer only, the video twin of `KOF98_AUDIO_SOLO`; without it
   "which layer is misplaced" cannot be answered from a composite frame.
+- `KOF98_FIX_DUMP=1` — print the FIX tile map (one line per non-empty row) plus which S-ROM the layer
+  reads, so "the text is missing" splits into "the game never wrote the cell" vs "we read the wrong
+  glyph ROM". The cartridge's text decodes as tile `$300 + ASCII`, a handy cross-check.
+- `scripts/frame-align.py` — match frames across two dumps by *content* (a small averaged thumbnail per
+  frame, every cross pair scored), optionally followed by the pixel comparison. Frame number is the
+  wrong key and so is a constant offset. It skips near-blank frames (`--min-lit`, default 0.05): a
+  fade-to-black is a perfect thumbnail match, and the first version of this script "found" a 95 % /
+  mean-|dRGB| 8.0 pair that was two black transition frames — a great-looking result that meant nothing.
+- `scripts/mame-timer-rate.lua` — log the round timer (`$10A83A`) on every change, for a game-time rate
+  check that does not depend on frame alignment.
 
 ### Findings
 - Frame 1200 of the title screen: 71,105/71,680 pixels byte-identical (99.20 %). The 575 that differ are
@@ -93,6 +103,19 @@ MAME still selecting).
 So an in-play pixel comparison needs a *shared, forced* game state (a poke both emulators can apply),
 not a frame offset. The renderer itself is already pinned down: 99.20 % on the title screen and 100 % on
 the `BATTLE IN` left panel, with every remaining difference traced to content.
+
+### Findings (best phase-matched pair, and what the residual actually is)
+`frame-align.py` over the no-input dumps picks MAME f3540 ↔ ours f3900 — both `TIME 30` of the
+character-select screen — at **89.91 % identical**. The neighbouring our-frames score 4-26 %, so f3900
+is the right instant and the ~10 % left is *animated content at a different tick*, not geometry:
+- the `ADVANCED` box is **sliding in from the left** at that moment: MAME shows `ANCED` at the edge, we
+  show nothing yet (confirmed on an 8-row crop);
+- the portraits use auto-animation (the tile code's low bits follow the animation counter), so a counter
+  that differs by one tick changes tiles across the whole grid — which is exactly why the differing
+  pixels spread over all 320 columns at a high per-pixel delta while the picture looks the same.
+
+That puts the practical ceiling for frame-based comparison at ~90 % on an animated screen; 99-100 % is
+reachable only on static content. Anything tighter needs both emulators frozen in a shared forced state.
 
 ## [0.2.24] - 2026-12-08
 

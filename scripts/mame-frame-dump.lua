@@ -25,7 +25,7 @@ local LIMIT = 6200
 -- only way to compare *in-play* frames pixel by pixel.
 local NO_INPUT = os.getenv("KOF98_NOINPUT") ~= nil
 local FRAMES = {}
-for f = 2700, LIMIT, 100 do
+for f = 2900, LIMIT, 20 do
     FRAMES[#FRAMES + 1] = f
 end
 
