@@ -983,6 +983,59 @@ fn dump_sprite_tables(mvs: &Mvs) {
     }
 }
 
+/// `KOF98_REGS_AT=<frame>[,...]` / `KOF98_REGS_AT_PC=<hex>[,...]`: print the 68k register file.
+///
+/// A PC histogram says *where* a stall lives; the registers say *why*. `A5` is printed together with
+/// the long at `$2796(A5)` because the KOF '98 character-select loop reads that cell — and whether
+/// that address is the one the routine means is exactly the kind of assumption this probe settles.
+/// The PC form fires once per address, on entry to that 16-byte bucket.
+fn dump_regs(cpu: &M68k, mvs: &Mvs, note: &str) {
+    eprintln!("[regs] {note}: pc=${:06x} sr=${:04x}", cpu.pc, cpu.sr);
+    eprintln!(
+        "  D0-7 [{:08x},{:08x},{:08x},{:08x},{:08x},{:08x},{:08x},{:08x}]",
+        cpu.d[0], cpu.d[1], cpu.d[2], cpu.d[3], cpu.d[4], cpu.d[5], cpu.d[6], cpu.d[7],
+    );
+    eprintln!(
+        "  A0-7 [{:08x},{:08x},{:08x},{:08x},{:08x},{:08x},{:08x},{:08x}]",
+        cpu.a[0], cpu.a[1], cpu.a[2], cpu.a[3], cpu.a[4], cpu.a[5], cpu.a[6], cpu.a[7],
+    );
+    let addr = cpu.a[5].wrapping_add(0x2796);
+    if (0x100_000..0x110_000).contains(&addr) {
+        let i = (addr - 0x100_000) as usize;
+        if i + 4 <= mvs.work_ram.len() {
+            let v = u32::from_be_bytes([
+                mvs.work_ram[i],
+                mvs.work_ram[i + 1],
+                mvs.work_ram[i + 2],
+                mvs.work_ram[i + 3],
+            ]);
+            eprintln!(
+                "  (A5+$2796) = ${addr:06x} -> ${v:08x} (low byte ${:02x})",
+                v & 0xFF
+            );
+        }
+    }
+    eprintln!("  last fetches (oldest..newest) {:06x?}", mvs.pc_history());
+}
+
+fn parse_frames(spec: &str) -> Vec<usize> {
+    spec.split(',')
+        .filter_map(|x| x.trim().parse::<usize>().ok())
+        .collect()
+}
+
+fn parse_addresses(spec: &str) -> Vec<u32> {
+    spec.split(',')
+        .filter_map(|x| {
+            u32::from_str_radix(
+                x.trim().trim_start_matches("0x").trim_start_matches('$'),
+                16,
+            )
+            .ok()
+        })
+        .collect()
+}
+
 /// Boot the board and render `--frames` frames of what the **sound board** actually produces.
 ///
 /// The YM2610 is register-driven: the Z80 has to keep writing it while the samples are pulled, so
@@ -1034,6 +1087,27 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
     let state_every = std::env::var("KOF98_STATE_EVERY")
         .ok()
         .and_then(|s| s.trim().parse::<usize>().ok());
+    // `KOF98_REGS_AT=<frame>[,...]`: dump the register file after those frames.
+    // `KOF98_REGS_AT_PC=<hex>[,...]`: dump once when the 68k enters that 16-byte bucket.
+    let regs_at = std::env::var("KOF98_REGS_AT")
+        .map(|s| parse_frames(&s))
+        .unwrap_or_default();
+    let regs_pc: Vec<u32> = std::env::var("KOF98_REGS_AT_PC")
+        .map(|s| parse_addresses(&s).into_iter().map(|a| a & !0xF).collect())
+        .unwrap_or_default();
+    // `KOF98_REGS_FROM=<frame>`: ignore PC hits before this frame, so a probe aimed at a loop that
+    // also runs during boot reports the state that matters (the stall), not the first boot-time hit.
+    let regs_from = std::env::var("KOF98_REGS_FROM")
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    // `KOF98_REGS_HITS=<n>`: how many times each `KOF98_REGS_AT_PC` bucket may report (default 1).
+    // Raise it to watch a loop's registers evolve one iteration at a time.
+    let regs_hits_max = std::env::var("KOF98_REGS_HITS")
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(1);
+    let mut regs_pc_hit = vec![0usize; regs_pc.len()];
     // `KOF98_POKE=<addr>:<val>[,...]` (hex): per-frame debug writes, like the MAME cheat files.
     let pokes: Vec<(u32, u8)> = std::env::var("KOF98_POKE")
         .ok()
@@ -1092,6 +1166,24 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                     cpu.a[0], cpu.a[1], cpu.a[2], cpu.a[3], cpu.a[4], cpu.a[5], cpu.a[6], cpu.a[7],
                 );
             }
+            if !regs_pc.is_empty() && board_frame >= regs_from {
+                let bucket = cpu.pc & !0xF;
+                for (i, &want) in regs_pc.iter().enumerate() {
+                    if regs_pc_hit[i] < regs_hits_max && bucket == want {
+                        regs_pc_hit[i] += 1;
+                        dump_regs(
+                            &cpu,
+                            &mvs,
+                            &format!(
+                                "frame {board_frame}, PC in ${want:06x}..${:06x} (hit {}/{})",
+                                want + 0xF,
+                                regs_pc_hit[i],
+                                regs_hits_max
+                            ),
+                        );
+                    }
+                }
+            }
             let step = cycles.max(4) as u64;
             since += step;
             mvs.cycles += step;
@@ -1117,6 +1209,9 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             }
         }
         since = 0;
+        if regs_at.contains(&board_frame) {
+            dump_regs(&cpu, &mvs, &format!("frame {board_frame}"));
+        }
         if !shots.is_empty() && shots.contains(&board_frame) {
             let p = std::path::Path::new(&shots_dir).join(format!("f{board_frame:04}.png"));
             match render_frame_png(&mvs, &set, &p) {
@@ -1186,12 +1281,7 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                 pages.iter().sum::<u64>()
             );
             for &i in idx.iter().take(12) {
-                eprintln!(
-                    "  ${:06x}..${:06x}: {}",
-                    i * 0x10,
-                    i * 0x10 + 0xF,
-                    pages[i]
-                );
+                eprintln!("  ${:06x}..${:06x}: {}", i * 0x10, i * 0x10 + 0xF, pages[i]);
             }
         }
         mvs.raise_vblank();

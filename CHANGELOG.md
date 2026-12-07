@@ -2,9 +2,23 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-07
 
 ### Fixed
+- **`BTST Dn,Dm` was executed as `MOVEP`, which is why KOF '98 could never leave character select.**
+  The group-0 dispatcher treated *any* opcode with bit 8 set as MOVEP; MOVEP is only identified by
+  bit 8 **and** mode `001` (`opcode & 0xF138 == 0x0108`, as in MAME's 68k core). So `BTST D0,D1`
+  (`$0101`, at `$0293C6` in the pick loop) read the following word as a displacement, wrote it into D0
+  (an open-bus `$FFFF` from `$C09440`) and never touched Z. The loop's `BEQ` therefore never saw the
+  bit, `D0` alternated `$FFFF → $0000`, and the CPU spun there for ~97% of every frame — the reported
+  "occasional black screen" after pressing START/A. `MOVEP` also took its address register from bits
+  5..3 (the mode field, always `001`) instead of bits 2..0, which the old invalid test encoding
+  (`$01C0`) had hidden. Pinned by `cpu::tests::btst_register_form_is_not_movep`.
+  Measured: the hot bucket moves from `$0293C0` (97% of steps) to the main loop's vblank wait at
+  `$00A140` (70%, normal); frames 1400-2800 go from a flat `(4,4,4)` black to the character-select
+  screen and then a live match (`$10A786` 00 → `1a`, `$10A83A` timer counting 59 → 23, `$108239`
+  energy non-zero). Samples: `out/verify/f1800.png` (char select), `out/verify/f2400.png` (KOF '98
+  match, KYO vs MAI).
 - **Player-1 byte reads were byte-swapped.** `read8($300000)` returned the **high** byte of the 16-bit pad
   word (start/coin) instead of the joystick + A/B/C/D byte the game reads there (reference `io.c`:
   `$300000` even → `~p1`; `$300001`/`$340001` are DIPs). So every direction/button read was garbage —
@@ -67,6 +81,12 @@ Dates are the day the change landed in this tree. This project ships **no game d
   `M1` and the BIOS `sm1.sm1` are handed to the board now; `audio` output is non-zero.
 
 ### Added
+- **A register-file probe that reads a stall back to its instruction.** `KOF98_REGS_AT=<frame>[,…]`
+  dumps `PC`/`SR`/`D0-D7`/`A0-A7` after those frames; `KOF98_REGS_AT_PC=<hex>[,…]` dumps once on entry
+  to that 16-byte bucket (`KOF98_REGS_FROM=<frame>` skips boot-time hits, `KOF98_REGS_HITS=<n>` lets a
+  loop report several iterations). Each dump also prints the long at `$2796(A5)` — the cell KOF '98's
+  pick loop reads — plus the last eight fetch addresses (`Mvs::pc_history`). That is what separated
+  "looped from the top" from "jumped into the middle" and led to the `BTST`/`MOVEP` fix above.
 - **VRAM blanking probe records a PC *history*, not one address.** `KOF98_VRAM_TRACE=1` now prints the last
   eight fetch addresses (a ring in `cpu.rs`, pushed from `Bus::set_cpu_pc`), oldest-first, next to the PC
   that first zeroes the sprite/FIX blocks — enough to tell "jumped into empty cartridge space" from
@@ -118,15 +138,12 @@ variable (what drives PRESS START vs INSERT COIN) is the remaining step before a
   writes measured in a whole run *are* that init; everything afterwards must happen in interrupts (YM timer
   at `$0038`, command NMI at `$0066`).
 
-  Measured state on a 900-frame coin + start run: `$0066`, `$0E20` and `$0FFE` all reached; ADPCM-A/B get
-  61/67 key-ons; but ADPCM-A `$08-$0D` (level/pan) and ADPCM-B `$11`/`$1B` are never written, and pan 0 is
-  silent in ymfm too — so the mix stays at peak 0. The remaining gap is timer-IRQ servicing or the
-  sequencer reached from `$0038`, not the command path.
-- KOF '98: the attract sequence renders (title, `INSERT COIN`, the demo's `TIME 20` HUD), then the
-  picture goes fully black and stays. Ruled out: sprite decode, scroll registers, IRQ2 (the game
-  never enables it: `display_control=0x0000`), an empty palette half (`palette_bank=0`,
-  3454 entries set), and a stopped board. In that frame the game has moved **every** sprite off
-  screen (`x-ctl` all `0xbe00`, `y-ctl` all 0), i.e. it stops submitting sprites.
+  Measured state now that a match runs (4050 frames, coin + start + A): `$0066`, `$0E20` and `$0FFE` all
+  reached; FM key-ons 1, ADPCM-A 24, ADPCM-B 13. The mix is three short bursts (peak 10752) — sound
+  effects reach the mixer, but **BGM still does not queue** (`$FA1D` stays 0). The remaining gap is the
+  driver's sequencer/timer path, not the 68k command path or the video side.
+- KOF '98: a match now runs (see **Fixed**), so the former "attract, then a permanent black screen" gap is
+  closed. What is still missing is that match's BGM, described in the bullet above.
 - Sound: the cartridge driver never reaches its sequencer; FM is functional, not sample-exact
   (`docs/AUDIO.md`).
 - No frame-by-frame comparison against MAME yet.
