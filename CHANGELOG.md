@@ -2,6 +2,27 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.11] - 2026-12-07
+
+The cartridge's sound queue. `docs/AUDIO-EVENTS.md` §13.
+
+### Added
+- `KOF98_CMD_TRACE` now also prints the 68k **caller** (return address read off the emulated stack), which
+  is what identified `$7A46` as the single command sender.
+- `Bus` gained a default-no-op `set_cpu_sp` so the board can report the 68000's stack pointer for that
+  probe (`Mvs::cpu_sp`).
+
+### Findings
+- **`$7A46` is a ring buffer of command bytes**: write index `$10D938`, read index `$10D939`, queue at
+  `$10D940`. It sends one byte per call, skipping `$00` and `$01`, and `$7A66` is the only
+  `MOVE.B Dn,$00320000` in the whole cartridge.
+- **During a match the game only asks for sound effects.** From frame ~2200 the queue delivers
+  `$1A`, `$1E`, `$1D`, `$AE` every ~30 frames: `$1A/$1D/$1E` are SFX handlers (`$0EAA`/`$0EF2`/`$0ED4`,
+  each loading a per-SFX pointer from `$102A`/`$142A`/`$122A` and jumping to `$0204`), and `$AE` is
+  dropped (`$3038[$8E] = 0`). No song id is ever queued after the coin, so the mix has hits and no BGM.
+- This is a game-state question, not an audio one: the chip, mixer, pitch, levels, Z80 link and command
+  decode are all measured correct.
+
 ## [0.2.10] - 2026-12-07
 
 PC keyboard defaults, and a crash the new key exposed.
