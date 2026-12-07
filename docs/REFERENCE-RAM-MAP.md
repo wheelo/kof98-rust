@@ -64,6 +64,10 @@ diagnostic in `cli.rs` dumped `$FDDE..$FDF0` (KOF '97's region), which is why it
   **0 through 6000 frames** even after scripted coin+start, while the M1 keeps cycling channel
   pointers (`$FD89` = `0714→00c0→0072`). The game is looping the **attract** sequence; the black
   stretches are transitions within attract, and BGM never queues because a match never starts.
+  **Resolved in v0.2.0:** the game *was* entering character select, but `BTST D0,D1` at `$0293C6` was
+  decoded as `MOVEP` (group-0 dispatch ignored the mode field), so the pick loop never saw its bit and
+  spun at `$0293C0`. With the decode fixed, `$10A786` goes `00 → 1a`, the timer counts down and a match
+  runs; BGM is the remaining gap. Use `KOF98_REGS_AT_PC=293c0` to re-read the loop's registers.
 - `backup_locked` is `true` at every sampled frame, so backup-RAM writes (credits/settings) are
   dropped. On MVS the live credit count is not `$D00034` (that is the AES path), so this alone does
   not prove coin is broken — but it is a lead worth checking next.

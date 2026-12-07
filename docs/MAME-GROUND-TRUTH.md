@@ -80,6 +80,15 @@ the P1 input byte (all verified equal to MAME).
 
 ## Next step
 
-Instrument 16-byte PC buckets at the stall frame to get the exact spinning instruction, dump
+> **Resolved 2026-12-07 (v0.2.0).** The bucket histogram was added (`KOF98_REGS_AT_PC`), and it pointed
+> at `$0293C0` on every frame. A register dump at that PC showed the loop's `BTST D0,D1` (`$0101`) was
+> being executed as `MOVEP` — the group-0 dispatcher keyed on bit 8 alone, while MOVEP also requires mode
+> `001` (`opcode & 0xF138 == 0x0108`). The "instruction" ate the next word as a displacement, wrote D0 and
+> left `Z` alone, so `BEQ` never took the exit. Fixing the decode (and MOVEP's `An` field, bits 2..0)
+> makes the pick loop complete: character select renders, order select follows, and a match runs
+> (`$10A786` 00 → `1a`, timer 59 → 23). Remaining: the match's BGM. The text below records the
+> investigation before that answer.
+
+Instrument 16-byte PC buckets at the stall frame to get the exact spinning instruction, dump the bytes it
 the bytes it waits on, and compare with MAME's same-phase state — then fix and re-test toward
 the match + BGM.

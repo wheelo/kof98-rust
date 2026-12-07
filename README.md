@@ -114,7 +114,7 @@ review before it is enabled. It is off by default and changes nothing in the ref
 | FM bit-exactness vs MAME | **not yet measured** | the FM is functional, not sample-exact: it uses a direct sine + dB envelope rather than the chip's log-sine/exp tables. `docs/AUDIO.md` describes the `ymfm` comparison that would quantify the gap |
 | Character palettes | **read from the cartridge** | `src/palettes.rs`: 14 KOF '98 / 8 KOF '97 palette addresses taken from the community palette tables that ship with this board's reference notes and **checked against the ROM bytes** — KYO's 15 words byte-exact, the other 13 checked for a sensible first word + not-all-black (`checked 14 KOF '98 palettes against the cartridge`). Colours are therefore calibrated by construction; at runtime the game itself writes palette RAM from `P2` |
 | Crash / diagnostics log | **works** | `KOF98_LOG` (apps set it to `Application Support/kof98-rust/log.txt`); panics are caught with a backtrace, and the first "board idle" reason is recorded once |
-| Running the game | **BIOS boots fully; coin + start reaches character select** | The encrypted P ROM is decrypted (`decrypt_kof98`) and a long chain of emulation bugs is fixed, so with a genuine `sp-s2.sp1` the BIOS passes *every* self-test, verifies the header and **jumps into the cartridge**. Its anti-piracy check passes now that the board has a **watchdog** (one reset during the delay loop, `$D00100` stays 0). The cartridge then runs its **attract mode** (FIX text, portraits, the KOF logo as sprites), and on KOF '97 an inserted coin + start runs into **MODE SELECT / character select** with the game's own text and art (`portable-kof97` README, pictures in `docs/`). Still open: a full match played through, FM sample-exactness vs MAME, and a frame-by-frame picture comparison. No game data or BIOS is shipped |
+| Running the game | **BIOS boots fully; coin + start reaches a live match on both cartridges** | The encrypted P ROM is decrypted (`decrypt_kof98`) and a long chain of emulation bugs is fixed, so with a genuine `sp-s2.sp1` the BIOS passes *every* self-test, verifies the header and **jumps into the cartridge**. Its anti-piracy check passes now that the board has a **watchdog** (one reset during the delay loop, `$D00100` stays 0). The cartridge then runs its **attract mode** (FIX text, portraits, the KOF logo as sprites); coin + START reaches MODE/character/order select and then a **live match** (`$10A786` nonzero, the round timer counting down, real health, sound effects). That last step needed the `BTST Dn,Dm` decode fix in v0.2.0 — see the 2026-12-07 note below. Still open: the match's BGM, FM sample-exactness vs MAME, and a frame-by-frame picture comparison. No game data or BIOS is shipped |
 | GPU presenter (Metal) | **works** | `gpu/filters.metal`, all four filters as shaders; `app/macos` builds and runs, both cartridges, repeated 20–90 s runs with no crashes |
 | GPU presenter (wgpu/WGSL) | **next** | the shaders are written to map 1:1 onto WGSL; the CPU path is the reference they are checked against |
 | iOS presenter | **built, needs signing** | `app/ios` (UIKit + CAMetalLayer + 120 Hz display link + touch stick) |
@@ -466,6 +466,18 @@ tile codes; KOF '97 runs it at speed 8), though the attract/menu screens happen 
 still missing: the sound driver never starts playing (`docs/AUDIO.md` says exactly what is missing), and there is no
 MAME frame-by-frame comparison yet.
 
+**2026-12-07, resolved: the black screen was a CPU decode bug.** The group-0 dispatcher treated every opcode
+with bit 8 set as `MOVEP`. `MOVEP` is only identified by bit 8 **and** mode `001`
+(`opcode & 0xF138 == 0x0108`, as in MAME's 68k core), so KOF '98's `BTST D0,D1` (`$0101`, at `$0293C6`
+in the character-select pick loop) was executed as `MOVEP`: it ate the next word as a displacement, loaded
+`D0` from the open bus and never touched `Z`. The following `BEQ` therefore never saw the bit and the loop
+never exited — ~97% of every frame's steps sat in `$0293C0..$0293DF`, which is the "goes black and stays"
+screen. With the decode fixed the hot bucket moves to the normal vblank wait at `$00A140`, the character
+select renders, and start+A plays through order select into a **live match** (`$10A786` 00 → `1a`, timer
+59 → 23). Regenerate the evidence with `KOF98_REGS_AT_PC=293c0 KOF98_REGS_FROM=<frame>` (the register
+probe added in the same change) and `KOF98_SHOTS=<frames>`. The paragraphs below are the investigation as
+it stood before that answer, kept because the probes they describe are what found it.
+
 **2026-12-02, state of KOF '98 in the presenter:** the app renders the *attract* sequence — the title
 screen, the `INSERT COIN` screen with the arm sprite, and the demo match's HUD (`TIME 20`). It then
 goes **fully black and stays** (measured at 40 s and 50 s: only `#000000` and the DAC-black `#040404`,
@@ -551,8 +563,9 @@ the **CONTROLS** screen, the **ADVANCED** tutorial, the **EXTRA** tutorial — r
 logo, portraits and move lists. (At the same time `$10A786`/`$10A83A` stay 0 because no *match* has begun
 — the game is in the menu flow, not a fight.) So the core **renders and advances correctly**; the earlier
 "black frame / stops submitting sprites" reading was a misdiagnosis of attract/transition frames, not a
-renderer or CPU bug. Reaching an actual match needs full menu navigation (mode → 3 character picks →
-order), which a start-spam script does not complete.
+renderer or CPU bug. **Update (v0.2.0):** a start-spam script *does* complete now that `BTST Dn,Dm` is
+decoded as a bit test instead of `MOVEP` — the pick loop exits, the menus advance, and a match runs. The
+remaining gap after that is BGM, not the picture.
 
 Earlier bugs found on the way there:
 
