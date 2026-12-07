@@ -2,6 +2,27 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.5] - 2026-12-07
+
+Where "no BGM" actually stops. `docs/AUDIO-EVENTS.md` §8 has the full map (main loop, sequencer,
+rings, streamer) and the measurements.
+
+### Added
+- **A `visited` probe for the song chain**: `audio` now prints `M1 song chain: streamer@$2170 …
+  stream_entry@$1CBB … tick@$012B … dispatch@$0175` and `M1 ADPCM-B chain: seg_hdr@$070C pan@$071B
+  level@$072B eos@$0799 start_seg@$0745`, so the point where the music chain stalls is one line.
+
+### Findings (measured, 2,400 frames, coin + start + A to a match)
+- The driver **runs** its sequencer (`$012B`), dispatcher (`$0175`) and reaches the streamer's
+  jump-table entry (`$1CBB`/`$1CBA`), but **never executes `$2170`**, the routine that writes a
+  command into the 16-byte script ring `$FDCB`. With an empty ring every tick returns 0 and nothing
+  plays; `$FA1D` ("a BGM segment is playing") therefore stays 0.
+- Consequently the ADPCM-B segment routine (`$070C`/`$071B`/`$072B`/`$0745`) is never entered, which
+  is why `$11` (pan) is never written and ADPCM-B is silent. Forcing the pan (`KOF98_ADPCM_B_PAN=C0`)
+  adds only 0.6% live samples, so there is no streamed music to unmute — the mixer is not the issue.
+- `$FD18` is not a 0..15 command id: `$0175` sends any byte `>= $20` to `$017C` instead of the
+  `$0D6B` table, which corrects the earlier reading of that register.
+
 ## [0.2.4] - 2026-12-07
 
 Continuing the "only a little pulse-like sound" report. The important outcome is a **correction**: the
