@@ -73,6 +73,13 @@ inset differ. The renderer reproduces whatever the game asks for, exactly.
 - The opponent/stage choice is not reproducible between the two emulators (RNG seeded by timing), so an
   in-match pixel comparison needs the game's selection controlled, not just the frame number.
 
+### Findings (game-time rate: identical)
+The ~60-frame offset is boot time, not speed. `scripts/mame-timer-rate.lua` logs the round timer
+(`$10A83A`) on every change, and both emulators decrement it **once per 50 frames**:
+MAME `2634 2684 2734 2784 …`, ours `2234 2284 2334 2384 …`. So the game runs at the same rate in both;
+only the number of frames spent booting differs. Together with the state sequence (`00 -> 18 -> 1a`) that
+makes the offset a constant to align on, not drift.
+
 ## [0.2.24] - 2026-12-08
 
 The LFO (PM/AM) is implemented, which was the last unmodelled chip feature. `docs/AUDIO-FIXES.md`.
