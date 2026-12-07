@@ -2,6 +2,39 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.4] - 2026-12-07
+
+Continuing the "only a little pulse-like sound" report. The important outcome is a **correction**: the
+MAME audio comparison in `AUDIO-RADAR.md` was against a test tone, and MAME's own run for this input is
+silent. `docs/AUDIO-EVENTS.md` §7 has the numbers.
+
+### Fixed
+- **`RETN` restored a stale interrupt state after an NMI.** The Z80 copies `IFF1` into `IFF2` and
+  clears `IFF1` when it takes an NMI; the core cleared `IFF1` without saving it, so `RETN`
+  (`iff1 = iff2`) could turn the sound driver's maskable interrupts back on after a command NMI.
+  Pinned by `z80::tests::an_nmi_saves_and_retn_restores_the_interrupt_state`.
+
+### Changed
+- **The MAME audio oracle is retracted.** `-wavwrite` with `-sound none` records a **test tone**, not
+  the emulated mixer: every run produced the same continuous ~1.2 kHz sine (peaks ~17k from 4 s), and
+  with the default audio module the same run is **silent** (all peaks 0). MAME's register trace agrees
+  with silence: no FM writes at all, SSG volumes always 0, ADPCM-A only key-offs, and no 68k→Z80
+  command writes in the window. The register-level comparisons ("when/what is written") still stand.
+
+### Added
+- `KOF98_FM_REGS=1` prints which FM registers the driver wrote, per bank. It is what showed that the
+  driver writes only TL (`$41-$4D`) — and that in MAME it writes **no** FM registers at all.
+- `KOF98_Z80_IFF_TRACE` logs every `EI`/`DI` with pc and clock; `KOF98_SND_RESET_ON_SWITCH` restarts the
+  Z80 at the SM1→M1 handover (an experiment, off by default).
+- `KOF98_YM_TRACE` now also reports a key-on's `algorithm`, `feedback` and the full operator set
+  (`mult/ar/dr/sr/sl/rr/tl`).
+
+### Known gaps (measured)
+- **The music is never queued.** Over 2,200 frames the FM solo has four bursts (5.2 s of audio in
+  44 s) and the full mix 19 bursts (12.2 s of 55.8 s), with `$FA1D` ("a BGM segment is playing")
+  still 0. So the remaining work is the 68k → M1 song-command chain, not the mixer, the pitch or the
+  levels — all three are now measured correct.
+
 ## [0.2.3] - 2026-12-07
 
 Event-by-event comparison of `$27`/`$38` against MAME, to answer "why does this board key more samples
@@ -256,9 +289,10 @@ variable (what drives PRESS START vs INSERT COIN) is the remaining step before a
   driver's sequencer/timer path, not the 68k command path or the video side.
 
   *(Updated in 0.2.1: the timer period fix below makes the driver key FM channels — `$28 = $F1`,
-  FM key-on 16, FM output peak 10,978 — and 7-13 s of a run now measures the same RMS as MAME
-  (2.2-3.7k against 3.0-3.8k). `$FA1D` still stays 0, and the 14-19 s stretch is still lighter than
-  MAME's; the chip itself is a simplified synth, not ymfm.)*
+  FM key-on 16, FM output peak 10,978 — and 7-13 s of a run now carries real audio. `$FA1D` still
+  stays 0, so the music is still not being queued as a song. A "same RMS as MAME" claim that stood
+  here was wrong: it compared against a WAV recorded with `-sound none`, which is a test tone, not the
+  emulated output — see `docs/AUDIO-EVENTS.md` §7.)*
 - KOF '98: a match now runs (see **Fixed**), so the former "attract, then a permanent black screen" gap is
   closed. What is still missing is that match's BGM, described in the bullet above.
 - Sound: the cartridge driver never reaches its sequencer; FM is functional, not sample-exact
