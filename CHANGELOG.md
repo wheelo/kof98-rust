@@ -2,6 +2,28 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.9] - 2026-12-07
+
+What stops the music, and the complete command table. `docs/AUDIO-EVENTS.md` §12.
+
+### Added
+- `KOF98_CMD_TRACE=1` logs every 68k `$320000` write with the sending **pc and frame** (first 400).
+  It names the routines that talk to the sound board.
+- `KOF98_SND_EVENTS` logs every write to `$FD0A`/`$FD0B`/`$FD12` with frame and pc (`[song]`).
+
+### Findings (2,400 frames, coin + start + A)
+- **The `$3038` action table, complete**: `$20..$56` → action 2 (`$01A4`), **`$65`/`$70..$73`/`$7A`/
+  `$7F` → action 5 (song loader `$0AC0`)**, `$C0..$FF` → action 3 (`$01D3`), everything else ignored.
+- **Songs start and are then wiped.** `$FD0A` ("a song is playing") is set at frames 1166/1455/1503/
+  1512 by the loader (`pc=$0B0A`) and cleared by two different things: an **`LDIR` at `pc=$00C2`**
+  (the driver's reset copies 1,501 bytes over its own state, `$FD0A` included) at frames 224/401/403/
+  1152/1154/1202, and the explicit stop-all at `pc=$10D2` at frame 1642.
+- **The cartridge resets the driver on coin and on START**: `$00087C` is
+  `MOVE.B #$01,$00320000`. That is the routine that kills the song started at frame 1166.
+- **After the match starts the 68k keeps sending, but the loader is never asked**: the stream is
+  `$1A`/`$1E`/`$1D` (→ `$0D6B`) plus **`$AE`, whose table entry is 0 so the driver drops it**.
+  Open question narrowed to that group (it looks like a 16-bit pointer payload, not four commands).
+
 ## [0.2.8] - 2026-12-07
 
 Correcting §8/§10's "nothing ever loads a song": it does. `docs/AUDIO-EVENTS.md` §11 has the command
