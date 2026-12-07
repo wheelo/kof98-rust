@@ -2,6 +2,39 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.3] - 2026-12-07
+
+Event-by-event comparison of `$27`/`$38` against MAME, to answer "why does this board key more samples
+than MAME?". `docs/AUDIO-EVENTS.md` is the write-up (method, the two logs, the numbers, reproduce).
+
+### Fixed
+- **The board never modelled the SM1→M1 handover.** MAME resets with `m_use_cart_audio = 0`, so the
+  Z80 starts on the **BIOS `sm1`**, and the system latch's bit 5 (`$3A0011`) only **swaps the ROM
+  bank** under the running Z80 — no CPU reset (`neogeo.cpp:166`, `:1638`, `set_use_cart_audio`).
+  The model ran the cartridge M1 from power-on and never switched, so its `$27` stream began at the
+  M1's own constants (`$30`, `$35`) and never showed the `$3f` that only SM1 writes. With the
+  handover modelled the stream starts `$30 → $3f → $2f/$1f`, the same values and order as MAME.
+
+### Added
+- **`KOF98_SND_EVENTS=1`**: an ordered event log (`IRQ`, `W27`, `W28`, `W100`, `R04`) with the Z80
+  clock, video frame, the register value and **both return addresses on the emulated stack**, so a
+  write can be attributed to the routine that made it. `KOF98_LATCH_TRACE=1` logs every `$3A0000`
+  latch write (`sel`, `bit`, frame). `KOF98_SND_DI_AFTER=<frame>` is a diagnostic that drops `IFF1`
+  from that frame on, used to attribute the extra sample keys to the extra interrupts.
+
+### Known gaps (measured, not fixed)
+- **The timer keeps interrupting, MAME's stops.** Over the same 20 s this board takes **4,230** timer
+  interrupts and writes `$27` **4,238** times; MAME takes **171** (all in the first 2.5 s, before the
+  cartridge driver runs) and then none, driving the music from the 68000's NMI commands instead.
+  Each of our interrupts runs the M1 handler at `$194C`, which sees the timer-A flag and calls
+  `$12EF` (`$27 = $35`, restart timer A) — a self-sustaining loop. Forcing interrupts off after frame
+  200 reproduces MAME's keys exactly (FM key-ons 16 → **0**, ADPCM-A writes 11,114 → **127**), which
+  pins the extra samples to the extra interrupts rather than to any decode bug.
+- MAME's Z80 is interrupt-disabled after the `$2f` write at frame 149 (`load`/`enable` A both set, so
+  the flag keeps rising); ours ends with `iff1=true`. The handover moment decides this, and that is
+  where the next step goes: `KOF98_LATCH_TRACE` shows our bit-5 flips at frames
+  221/223/232/399/401.
+
 ## [0.2.2] - 2026-12-07
 
 `docs/AUDIO-RADAR.md` is the write-up: the symptom ("sounds like a radar, the voices are only faintly
