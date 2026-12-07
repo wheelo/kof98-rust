@@ -2,6 +2,33 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.12] - 2026-12-07
+
+**The "radar" sound: `ED A3` was decoded as `CPD`, so the FM instruments were never programmed.**
+`docs/AUDIO-EVENTS.md` §14.
+
+### Fixed
+- **`INI`/`OUTI`/`IND`/`OUTD` did not exist, and `LDD`/`CPD` sat on the wrong opcodes.** The `ED`
+  block table had `ED A2`=`LDD`, `ED A3`=`CPD`, `ED A8`=`LDI`, `ED B2/B3`=`LDDR/CPDR`. On hardware
+  `ED A3` is **`OUTI`**, which is exactly how KOF '98's M1 uploads an FM instrument (`$14ED`). Decoded
+  as a block compare it wrote nothing to the I/O port, so every operator kept
+  AR/DR/SR/RR/MULT = 0 and the chip produced a bare sine: the sustained ~198 Hz drone heard as a
+  "radar". Added `block_io` (with `INIR`/`OTIR`/`INDR`/`OTDR` repeating like `LDIR`).
+
+  Measured: address latches vs data writes went from **156,013 / 36,539** (4.3:1, 119,474 orphan
+  latches) to **43,414 / 43,365** (1:1, 49 orphans); the FM register census gained the full operator
+  set (`$31/$35/$39/$3D`, `$51…`, `$61…`, `$71…`, `$81…$9D`); a key-on now shows a real instrument
+  (`ar=[26,24,20,20] dr=[8,3,7,16] sr=[1,1,1,1] sl=[3,5,9,5] rr=[11,8,12,10]`); and the FM solo went
+  from 4 long bursts of a fixed 198 Hz to 16 short bursts at 202/66/70/604/806 Hz.
+  Pinned by `z80::tests::ed_opcodes_decode_as_ini_outi_ind_outd_not_ldd_cpd`.
+- **`KOF98_YM_PORTS[=_FROM]`** logs the YM port writes with pc and frame; `audio` also prints the
+  `$04`/`$05`/`$06`/`$07` counts and the orphan-latch count under `KOF98_FM_REGS`.
+
+### Known gap
+- The FM envelope here is linear where ymfm's is exponential, so notes with `DR=8` decay much faster
+  than on the chip: the music is now *the right notes*, but still short and quiet. Porting
+  `attenuation_to_volume`/`envelope_attenuation` is the next step.
+
 ## [0.2.11] - 2026-12-07
 
 The cartridge's sound queue. `docs/AUDIO-EVENTS.md` §13.
