@@ -1086,6 +1086,13 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         .ok()
         .and_then(|s| s.trim().parse::<usize>().ok());
     let snap_path = std::env::var("KOF98_SNAP_PATH").ok();
+    // `KOF98_SND_SNAP_AT=<frame>` + `KOF98_SND_SNAP_PATH=<file>`: dump the Z80's 2 KiB of sound RAM.
+    // Comparing that file before and after a `$03` re-entry shows which initialisation the driver
+    // performs (and, by omission, what the model still misses).
+    let snd_snap_frame = std::env::var("KOF98_SND_SNAP_AT")
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok());
+    let snd_snap_path = std::env::var("KOF98_SND_SNAP_PATH").ok();
     // `KOF98_STATE_EVERY=<n>`: print the compact state + BGM pointers every n frames.
     let state_every = std::env::var("KOF98_STATE_EVERY")
         .ok()
@@ -1251,7 +1258,7 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                     mvs.pads1.coin,
                 );
                 eprintln!(
-                    "[snd] f{board_frame}: fdba($FDBA)={:02x} reply={:02x} rep_reads={} status_reads={} fa1d={:02x} fa1e={:04x} fd18={:02x} fd17={:02x}",
+                    "[snd] f{board_frame}: fdba($FDBA)={:02x} reply={:02x} rep_reads={} status_reads={} fa1d={:02x} fa1e={:04x} fd18={:02x} fd17={:02x} q_rd={:02x} q_wr={:02x} sr={:02x} sw={:02x}",
                     mvs.sound.ram_byte(0xFDBA),
                     mvs.sound.reply(),
                     mvs.sound_reply_reads,
@@ -1260,6 +1267,19 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                     u16::from_le_bytes([mvs.sound.ram_byte(0xFA1E), mvs.sound.ram_byte(0xFA1F)]),
                     mvs.sound.ram_byte(0xFD18),
                     mvs.sound.ram_byte(0xFD17),
+                    mvs.sound.ram_byte(0xFD66),
+                    mvs.sound.ram_byte(0xFD67),
+                    mvs.sound.ram_byte(0xFDDB),
+                    mvs.sound.ram_byte(0xFDDC),
+                );
+            }
+        }
+        if snd_snap_frame == Some(board_frame) {
+            if let Some(p) = &snd_snap_path {
+                std::fs::write(p, mvs.sound.ram()).ok();
+                eprintln!(
+                    "[sndsnap] wrote {} bytes of sound RAM to {p}",
+                    mvs.sound.ram().len()
                 );
             }
         }
@@ -1538,6 +1558,15 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             );
         }
     }
+    if std::env::var_os("KOF98_Z80_PC_SAMPLE").is_some() {
+        let hot: Vec<String> = mvs
+            .sound
+            .z80_hot_buckets()
+            .iter()
+            .map(|&(a, n)| format!("${a:04x}x{n}"))
+            .collect();
+        println!("z80 pc buckets: {}", hot.join(" "));
+    }
     let st = mvs.sound.ym.stats;
     println!(
         "ym2610 writes: SSG {}, FM {} (key-ons {}), ADPCM-A {} (key-ons {}), ADPCM-B {} (key-ons {})",
@@ -1592,7 +1621,10 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                     mvs.sound.port_out_counts[6],
                     mvs.sound.port_out_counts[7]
                 );
-                println!("orphan latches (two $04 in a row): {}", mvs.sound.orphan_latch);
+                println!(
+                    "orphan latches (two $04 in a row): {}",
+                    mvs.sound.orphan_latch
+                );
             }
             for bank in 0..2 {
                 let mut s = format!("fm bank{bank}:");

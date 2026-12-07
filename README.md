@@ -748,5 +748,6 @@ in `src/ym2610.rs` (unit-tested), the 68000 interpreter (every instruction the M
 including BCD, MOVEP and the bit-operation group), and the watchdog / interrupt model.
 Reached end to end: full BIOS self-test → anti-piracy check → attract screens and the demo match →
 coin + start into MODE SELECT (KOF '97).
-Still open: the driver-side "play" command (so a full-board replay is silent, see `docs/AUDIO.md`) and a
-frame-by-frame comparison against MAME. See the Status table — nothing here claims more than it does.
+Still open: a frame-by-frame comparison against MAME. The full-board replay is no longer silent: the
+sound driver plays through the whole session (attract, the match, and the post-round song) once the
+ROM-bank-select bug is fixed — see `docs/AUDIO-EVENTS.md` §19. Nothing here claims more than it does.

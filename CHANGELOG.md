@@ -2,6 +2,32 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.17] - 2026-12-07
+
+The match is no longer silent: the ROM bank select was reading a moved-out Z80. `docs/AUDIO-EVENTS.md` §19.
+
+### Fixed
+- **Every `$8000-$FFFF` ROM window read returned offset 0.** `Sound::port_in` computed the bank from
+  `self.z80.port_high`, but `run` moves the executing Z80 into a local (`mem::replace`) so the bus
+  callbacks can borrow the board — `self.z80` during `step` is a fresh dummy with `port_high == 0`. The
+  bank value is the high byte of the port *address* (already in the `port` argument), so the select now
+  uses `port >> 8`. With the windows broken, the song pointer tables in banked ROM decoded to code
+  addresses, the music interpreter walked code as a script, hit an out-of-range opcode and wedged in a
+  frame-eating delay loop (`$1D72`/`$1DB0`), starving the command queue — which is why the match and the
+  post-round song were silent.
+- The YM timer status read saw `self.z80.cycles == 0` for the same reason; it now uses `self.step_clock`.
+
+### Added
+- Regression test `a_bank_select_executed_by_the_running_driver_takes_effect`: a tiny M1 selects bank 1
+  with `IN A,($08)` and reads `$F000`; it fails on the old code and passes on the new.
+- `KOF98_Z80_PC_SAMPLE=<frame>` (a 16-byte Z80 PC histogram for one frame) and
+  `KOF98_SND_SNAP_AT`/`KOF98_SND_SNAP_PATH` (dump the 2 KiB of sound RAM) diagnostics.
+
+### Findings
+- With real ROMs the 101-second run now has audio **throughout** (before: only seconds 7-24). At 2,000
+  frames the loader `start` counter goes 1 → 9 and note-on/note-off 34/7897 → 214/177; frame 1500's PC
+  histogram returns to the main loop instead of `$1db0`.
+
 ## [0.2.16] - 2026-12-07
 
 A 101-second run: the match itself is silent, and the post-round song does not start.
