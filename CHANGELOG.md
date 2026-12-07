@@ -2,6 +2,25 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.10] - 2026-12-07
+
+PC keyboard defaults, and a crash the new key exposed.
+
+### Changed
+- **`4` opens Settings and `5` closes it** (was: `4` was an alias for the front-end `−`). `2`/`3` are
+  coin/start and `U I O P` are light punch / light kick / heavy punch / heavy kick, unchanged. The
+  front-end `−` is still `-`, keypad `-` and `Esc`. `4`/`5` are front-end keys, so they never reach the
+  pad word (verified with `KOF98_KEYLOG`: `4`/`5` leave the pad bits at `0xffff` while `2` sets them).
+- README (both languages) and the `1` panel's hotkey list document the new mapping.
+
+### Fixed
+- **Opening Settings crashed with `EXC_BREAKPOINT` (`__CF_IS_OBJC`).** `-[KofSettings nameFor:]` passed
+  `TISGetInputSourceProperty(..., kTISPropertyUnicodeKeyLayoutData)` straight to `CFDataGetBytePtr`
+  without checking its type — the property is not always a `CFData` — and then **released** it, although
+  `TISGetInputSourceProperty` returns a value the caller does not own. Now type-checked with
+  `CFGetTypeID(prop) == CFDataGetTypeID()`, no release, and `CFRelease` only on the copied
+  `TISInputSourceRef`. The settings window opens and closes cleanly on this machine.
+
 ## [0.2.9] - 2026-12-07
 
 What stops the music, and the complete command table. `docs/AUDIO-EVENTS.md` §12.

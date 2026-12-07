@@ -180,8 +180,10 @@ Keyboard defaults follow the arcade panel the ACA build documents. Rebind any of
 | `9` | A+B+C+D | (fixed combo) |
 | `2` | Coin | add credit |
 | `3` | Start | 1P start |
+| `4` | **open Settings** | — |
+| `5` | **close Settings** | — |
 | `=` (and keypad `+`) | Menu + | front-end "+" |
-| `-` (and `4`, keypad `-`, `Esc`) | Menu − | front-end "−" / options |
+| `-` (and keypad `-`, `Esc`) | Menu − | front-end "−" / options |
 | `1` | **show / hide the info panel** | — |
 
 The `1` panel is a semi-transparent AppKit overlay above the Metal layer: FPS (board rate, 59.19 Hz), drawable size, filter,

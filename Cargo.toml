@@ -1,6 +1,6 @@
 [package]
 name = "portable-kof98"
-version = "0.2.9"
+version = "0.2.10"
 edition = "2021"
 rust-version = "1.75"
 description = "The King of Fighters '98, rebuilt in Rust: an MVS board model, a readable software renderer and a 4K presentation pipeline"
