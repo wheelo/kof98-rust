@@ -221,8 +221,14 @@ exactly what the game asks it to.
 
 **Do not read this as "frame *N* == frame *N*".** The two emulators do not advance through the
 cartridge's attract and selection sequence at the same rate (at frame 2000 MAME is still on the title
-while we are in the opening demo), and the opponent/stage draw is not reproducible between them. An
-in-match comparison therefore needs the game's *selection* controlled, not just the input script.
+while we are in the opening demo), and the opponent/stage draw is not reproducible between them.
+`KOF98_NOINPUT=1` removes the input side of that (both play the same scripted attract demo), and on the
+character-select screen the two then agree on everything except the *phase*: MAME `TIME 18` with the
+`ADVANCED` box, ours `TIME 30` without it. Shifting by the measured ~60-frame boot offset does not fix
+it (ours f4240 vs MAME f4300 = 5.64 %), because the indices drift non-linearly and by frame 4500 the
+runs are on different screens. An in-play comparison therefore needs a **shared, forced game state**
+(a poke both emulators apply), not a frame offset.
+
 `KOF98_LAYERS=sprites|fix` isolates one layer when a difference needs attributing — the video twin of
 `KOF98_AUDIO_SOLO` — and `KOF98_FIX_DUMP=1` prints the FIX tile map (codes decode as `$300 + ASCII`
 for the cartridge's text).

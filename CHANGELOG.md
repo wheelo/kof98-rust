@@ -80,6 +80,20 @@ MAME `2634 2684 2734 2784 …`, ours `2234 2284 2334 2384 …`. So the game runs
 only the number of frames spent booting differs. Together with the state sequence (`00 -> 18 -> 1a`) that
 makes the offset a constant to align on, not drift.
 
+### Findings (no-input attract demo: the phases drift, so a constant offset is not enough)
+`KOF98_NOINPUT=1` makes the MAME dump inject nothing, so both machines play the cartridge's own attract
+demo — no RNG-dependent opponent/stage choice. On the character-select screen the two agree on everything
+except *where in the phase they are*: MAME f4300 shows `TIME 18` with the `ADVANCED` box, ours f3900 shows
+`TIME 30` without it — i.e. one element (a sprite group, since our FIX row there is the fill tile
+`f20`) is simply a later phase of the screen, not a missing draw. Confirmed that the frame indices drift
+**non-linearly**: shifting ours by the measured ~60-frame boot offset (ours f4240 vs MAME f4300) matches
+only 5.64 %, and by frame 4500 the runs are on different screens entirely (ours is in the demo fight,
+MAME still selecting).
+
+So an in-play pixel comparison needs a *shared, forced* game state (a poke both emulators can apply),
+not a frame offset. The renderer itself is already pinned down: 99.20 % on the title screen and 100 % on
+the `BATTLE IN` left panel, with every remaining difference traced to content.
+
 ## [0.2.24] - 2026-12-08
 
 The LFO (PM/AM) is implemented, which was the last unmodelled chip feature. `docs/AUDIO-FIXES.md`.

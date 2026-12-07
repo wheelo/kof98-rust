@@ -19,8 +19,15 @@
 -- renderer, and compare structure rather than expecting a zero pixel diff.
 
 local DIR = "/tmp/mame_frames"
-local FRAMES = { 300, 600, 900, 1800, 2000, 2100, 2200, 2400, 2700, 3000, 3600 }
-local LIMIT = 3600
+local LIMIT = 6200
+-- `KOF98_NOINPUT=1` injects nothing, so both emulators play the cartridge's own attract demo: the same
+-- scripted fight on both machines, with no RNG-dependent opponent/stage choice in the way. That is the
+-- only way to compare *in-play* frames pixel by pixel.
+local NO_INPUT = os.getenv("KOF98_NOINPUT") ~= nil
+local FRAMES = {}
+for f = 2700, LIMIT, 100 do
+    FRAMES[#FRAMES + 1] = f
+end
 
 local machine = manager.machine
 local screen = machine.screens[":screen"]
@@ -46,8 +53,10 @@ local function ev(f, fld)
 end
 ev(1150, fCoin)
 ev(1200, fStart)
-for f = 1300, LIMIT, 30 do ev(f, fA) end
-for f = 1420, LIMIT, 180 do ev(f, fRight) end
+if not NO_INPUT then
+    for f = 1300, LIMIT, 30 do ev(f, fA) end
+    for f = 1420, LIMIT, 180 do ev(f, fRight) end
+end
 
 os.execute("mkdir -p " .. DIR)
 local wanted = {}
