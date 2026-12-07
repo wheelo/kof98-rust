@@ -2,6 +2,31 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.21] - 2026-12-07
+
+The FM operator core is now **bit-exact against ymfm**, and a real pitch bug is fixed. `docs/AUDIO-FIXES.md`.
+
+### Fixed
+- **FM pitch: `block_freq` decode.** ymfm packs `block_freq = (($A4 & 0x3f) << 8) | $A0`, so `fnum` is
+  11 bits (`$A4` bits 0-2) and `block` is `$A4` bits 3-5 — not the datasheet's bits 2-4 / 0-1. We had
+  read the datasheet layout, putting every note 1-2 octaves high; the reference harness caught it
+  (ymfm `block_freq = 0x1269` where we computed `0x2269`).
+
+### Changed
+- The FM core is a faithful port of ymfm: 256-entry 4.8 log-sine waveform (`S_SIN_TABLE`), log-domain
+  `compute_volume`, integer `compute_phase_step`, exact `cache_operator`/`clock_envelope`/
+  `envelope_attenuation`, the `s_algorithm_ops` routing table with operator-1 feedback, and
+  `fm_channel_out(.., rshift=1, clipmax=32767)`. `sin_at` and the (OPM-only) `s_phase_step` are gone.
+
+### Verified
+- `scripts/ymfm_ref.cpp` (against MAME's vendored ymfm) vs `examples/ym_seq.rs` (this crate): a single
+  keyed channel and a multi-channel sequence (alg 0/2/4/7, feedback) reproduce ymfm's raw output
+  **sample-for-sample — 100 % identical, max abs diff 0**.
+
+### Known gaps
+- LFO (PM/AM) is not modelled; SSG and ADPCM gain are not bit-exact. The full-game WAV envelope vs
+  MAME is r ≈ 0.47 — that residue is those pieces and register timing, not the FM synth.
+
 ## [0.2.20] - 2026-12-07
 
 A ymfm reference harness, and the exact FM divergence measured. `docs/AUDIO-FIXES.md`.
