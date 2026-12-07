@@ -2,6 +2,56 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.1] - 2026-12-07
+
+Sound. The board's YM2610 side was rewritten against `danilopaulinodasilva/kof98recomp`'s runtime
+(`neogeorecomp/src/audio.c`, `ym2610.cpp`) and `ymfm` itself, which is what that project synthesises
+with. Every number below is measured with `audio --input out/play98.txt`/`/tmp/dense.txt`.
+
+### Fixed
+- **The timer periods were 18x too short, which is why the driver only ever polled.** ymfm arms a
+  timer with `(1024 - value) * OPERATORS(24) * prescale(6)` **chip** clocks (8 MHz) and timer B with
+  an extra `*16`; `tick` counts Z80 clocks (4 MHz), so the Z80-clock period is `(1024-value) * 72`
+  and `(256-value) * 1152` — the model used `*4` and `*64`. The driver was interrupted ~3000 times a
+  second instead of ~55 and sat in a status-poll loop (204,969 writes to `$27` over 68 s; MAME: 175).
+  With the right period the driver reaches its sequencer: `$28` now carries real key-ons (`$f1`), FM
+  key-on goes 0 -> 16 and FM output 0 -> audible (peak 10,978). Source: `neogeorecomp/src/audio.c`
+  `ym_ta_period`/`ym_tb_period`.
+- **`$27` was decoded with the wrong bits.** Bits 0/1 load timer A/B, 2/3 enable its IRQ, 4/5 reset
+  its flag; bits 6/7 are CSM/multi-frequency, not load bits. A load bit arms the timer only on its
+  rise, and writing 0 stops it (`audio.c` `ym_write`, ymfm `update_timer`). A timer's status bit is
+  set only while that timer's IRQ is enabled, but the timer re-arms either way.
+- **`$28` key-on was decoded one nibble short.** Bits 0-1 are the channel, bit 2 the bank (channels
+  1-3 / 4-6) and bits 4-7 the operator mask; bits 0-1 == 3 is not a channel. The old decode read the
+  low nibble as "slots of channel N", so KOF '98's key-ons landed on channel 4 - and channel 4 was
+  not rendered at all (`for ch in 0..3`): it is the fourth channel of a YM2610, reached through the
+  upper bank. Both fixed.
+- **ADPCM-A was inverted and muted.** ymfm resets the per-channel level/pan registers to `$DF`
+  (centred, loudest) and KOF '98 never writes them - only `$101 = $3F` (the total level). The model
+  started them at 0, which is silence for two independent reasons (pan 0 and the quietest level),
+  then applied the level as a gain where ymfm treats it as an attenuation
+  (`vol = (instr ^ $1F) + (total ^ $3F)`, `mul = 15 - (vol & 7)`, `shift = 5 + (vol >> 3)`). ADPCM-A
+  now sounds at MAME's level (peak 14,600) instead of being inaudible.
+- **The mixer was up to 8x too hot.** ymfm outputs an operator at 14 bits (+-8191) and shifts a
+  channel's four-operator sum right by one (`m_fm.output(..., 1, 32767, ...)`); the model emitted
+  +-32767 per operator with no shift, so the mix clipped at 32,768. Scaled to match; peak 10,752,
+  no clipping. ADPCM-B's level divides by 512 on the OPNB (`>> (8 + rshift)`, rshift 1), not 256.
+- **SSG output was a DC-offset square, and gated by the wrong bit.** The register is an amplitude
+  index, not `volume*512 - 4096`, and a channel only sounds when its mixer bits allow it: ymfm's
+  `(noise_disable | noise_state) & (tone_disable | tone_state)` with the 32-entry amplitude table.
+- **The Z80 never took the timer IRQ as a level.** It is level-triggered on `status & 3`
+  (`audio.c` sets `int_pending` before every step), so a command that arrives before the driver
+  enables the NMI still wakes it when the enable lands. NMI is edge-triggered on the rise of
+  (enabled && command pending), and `OUT (C),r` now publishes B as the high port byte so the ROM bank
+  select reads the right value.
+- **The `audio` command wrote two frames of audio per board frame.** A leftover
+  `pcm.extend(render_audio(per_frame))` after the chunked generator doubled the length and halved the
+  pitch (a 3300-frame run produced 110.8 s of audio). Removed, and the tail of each frame is now
+  flushed with a carry so the rate is exact: 811.13 samples per 59.19 Hz frame.
+- **The presenter ran the board 1.4% short.** `capi::tick` still used a hard-coded 200,000 cycles per
+  frame where its own comment (and the raster timer) use `FRAME_CYCLES` (202,780), so the game ran
+  slightly slow and the audio drifted against it.
+
 ## [0.2.0] - 2026-12-07
 
 ### Fixed
@@ -142,6 +192,11 @@ variable (what drives PRESS START vs INSERT COIN) is the remaining step before a
   reached; FM key-ons 1, ADPCM-A 24, ADPCM-B 13. The mix is three short bursts (peak 10752) — sound
   effects reach the mixer, but **BGM still does not queue** (`$FA1D` stays 0). The remaining gap is the
   driver's sequencer/timer path, not the 68k command path or the video side.
+
+  *(Updated in 0.2.1: the timer period fix below makes the driver key FM channels — `$28 = $F1`,
+  FM key-on 16, FM output peak 10,978 — and 7-13 s of a run now measures the same RMS as MAME
+  (2.2-3.7k against 3.0-3.8k). `$FA1D` still stays 0, and the 14-19 s stretch is still lighter than
+  MAME's; the chip itself is a simplified synth, not ymfm.)*
 - KOF '98: a match now runs (see **Fixed**), so the former "attract, then a permanent black screen" gap is
   closed. What is still missing is that match's BGM, described in the bullet above.
 - Sound: the cartridge driver never reaches its sequencer; FM is functional, not sample-exact

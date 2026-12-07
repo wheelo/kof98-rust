@@ -1069,6 +1069,9 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
     let per_frame = (crate::audio::SAMPLE_RATE as f64 / 59.19).round() as usize;
     let mut pcm: Vec<i16> = Vec::with_capacity(frames * per_frame * 2);
     let mut since = 0u64;
+    // Cycles left over from the previous frame that did not fill a whole 48 kHz sample. Carrying
+    // them keeps the long-run rate exact: one board frame is 202780 / 250 = 811.12 samples.
+    let mut audio_carry = 0u64;
     const FRAME_CYCLES: u64 = crate::bus::FRAME_CYCLES;
 
     // `KOF98_PC_SAMPLE=<frame>`: over that one frame, count how often each 256-byte page of the 68k
@@ -1208,6 +1211,20 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                 audio_done += n * CYCLES_PER_48K;
             }
         }
+        // Flush the tail of this frame (and the carry from the last one). The chunked loop above
+        // stops at the last whole `AUDIO_CHUNK`, so without this every frame lost its final ~11
+        // samples and the audio ran ~1.4% slow. The old code appended a whole extra `per_frame`
+        // here instead, which doubled the length and halved the pitch.
+        {
+            let pending = (since - audio_done) + audio_carry;
+            let n = pending / CYCLES_PER_48K;
+            if n > 0 {
+                pcm.extend_from_slice(&mvs.render_audio(&set, n as usize));
+                audio_carry = pending - n * CYCLES_PER_48K;
+            } else {
+                audio_carry = pending;
+            }
+        }
         since = 0;
         if regs_at.contains(&board_frame) {
             dump_regs(&cpu, &mvs, &format!("frame {board_frame}"));
@@ -1234,13 +1251,14 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
                     mvs.pads1.coin,
                 );
                 eprintln!(
-                    "[snd] f{board_frame}: fdba($FDBA)={:02x} reply={:02x} rep_reads={} status_reads={} fa1d={:02x} fa1e={:04x}",
+                    "[snd] f{board_frame}: fdba($FDBA)={:02x} reply={:02x} rep_reads={} status_reads={} fa1d={:02x} fa1e={:04x} fd18={:02x}",
                     mvs.sound.ram_byte(0xFDBA),
                     mvs.sound.reply(),
                     mvs.sound_reply_reads,
                     mvs.sound_status_reads,
                     mvs.sound.ram_byte(0xFA1D),
                     u16::from_le_bytes([mvs.sound.ram_byte(0xFA1E), mvs.sound.ram_byte(0xFA1F)]),
+                    mvs.sound.ram_byte(0xFD18),
                 );
             }
         }
@@ -1288,7 +1306,6 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         if let Some(level) = mvs.pending_irq() {
             cpu.interrupt(&mut mvs, level);
         }
-        pcm.extend(mvs.render_audio(&set, per_frame));
         if let Some(script) = &script {
             let (p1, _p2) = script.pads(board_frame);
             mvs.set_p1_bits(p1.port_bits());
@@ -1465,6 +1482,31 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         "ym2610 writes: SSG {}, FM {} (key-ons {}), ADPCM-A {} (key-ons {}), ADPCM-B {} (key-ons {})",
         st.ssg, st.fm, st.fm_keyons, st.adpcm_a, st.adpcm_a_keyons, st.adpcm_b, st.adpcm_b_keyons
     );
+    println!(
+        "ym2610 levels: SSG peak {} live {}, FM peak {} live {}, ADPCM-A peak {} live {}, ADPCM-B peak {} live {}",
+        st.peak_ssg, st.live_ssg, st.peak_fm, st.live_fm,
+        st.peak_adpcm_a, st.live_adpcm_a, st.peak_adpcm_b, st.live_adpcm_b
+    );
+    {
+        let mut vals: Vec<(u8, u64)> = (0..256u16)
+            .map(|i| (i as u8, st.keyon_vals[i as usize]))
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        vals.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+        let top: Vec<String> = vals
+            .iter()
+            .take(8)
+            .map(|&(v, n)| format!("${v:02x}×{n}"))
+            .collect();
+        println!(
+            "ym2610 $28 values: {}",
+            if top.is_empty() {
+                "none".to_string()
+            } else {
+                top.join(" ")
+            }
+        );
+    }
     println!(
         "audio: {frames} frames -> {} samples @ {} Hz stereo, peak {peak}, rms {rms:.1}, {non_zero} non-zero",
         pcm.len() / 2,
