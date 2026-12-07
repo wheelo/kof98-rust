@@ -2,6 +2,61 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.23] - 2026-12-08
+
+ADPCM-A and ADPCM-B are now **bit-exact against ymfm** as well, and the FM frequency registers model
+the OPN's write-pair latch. That closes every sound generator on the chip. `docs/AUDIO-FIXES.md`.
+
+### Fixed
+- **ADPCM-A is clocked and held exactly as ymfm does.** `adpcm_a.clock()` runs when
+  `env_counter & 3 == 0` — every third sample, because of the envelope's skip — and the 12-bit
+  accumulator is *held* between clocks and output on every sample. The old code decoded one sample per
+  fourth FM sample and consumed the accumulator per call.
+- **ADPCM-B is a resampling decoder, which is a different algorithm.** It now ports
+  `adpcm_b_channel`: `position` accumulates the 16-bit `delta-n` (`$19/$1A`), a nibble is consumed when
+  it overflows, and the output is a **linear interpolation** between the previous and current 16-bit
+  accumulator (`(prev*(0x10000-pos) + cur*pos) >> 16`), then `* level >> 9`. It also carries the real
+  `m_buffer`/`m_nibbles` prefetch, the `STEP_MIN/STEP_MAX` step scaling, the "final three samples are
+  not played" end handling, looping, and the status/EOS bits the driver polls. The old code played one
+  nibble per FM sample — the wrong pitch, no interpolation, and no `delta-n` at all.
+- **The `$A0-$AF` frequency registers are written as latched pairs** (ymfm `opn_registers_base::write`):
+  an upper-half write (`$A4-$A6`) only latches, and the value reaches the register when the matching
+  lower-half byte (`$A0-$A2`) is written. This is how the real OPN behaves, and it is *order-dependent*:
+  a driver that writes `$A0` after `$A4` really does keep the previous block. We had stored the two
+  bytes independently, so we always used whatever was written last.
+
+### Added
+- `Ym2610::render_fm_samples(rom, samples)` — render exactly `samples` chip-rate samples. `render_at`
+  is now a thin wrapper that converts 48 kHz frames, and the reference harness uses the exact entry
+  point so consecutive `g` segments line up with ymfm's `generate(n)` call-for-call. (The old harness
+  re-quantised each segment and drifted by two samples per call.)
+- Regression tests: `fm_frequency_registers_latch_as_pairs`, and the ADPCM-B tests now program
+  `delta-n` (with it at 0 the reference decoder emits nothing, exactly like the chip).
+
+### Verified
+- `scripts/ymfm-bit-exact.py` (new) builds the ymfm reference and this crate's example, generates the
+  sequences below, and compares the raw streams — `./scripts/ymfm-bit-exact.py --rom .roms-local/v1.bin`
+  prints `all generators bit-exact against ymfm`. Sample-for-sample, **100 % identical, max abs diff 0**:
+  - ADPCM-A: one channel; six channels with different start/end/pan/level; mid-run key-off and re-key-on;
+    a short segment that ends early — 26,000 samples.
+  - ADPCM-B: `delta-n` of `$FFFF` (one nibble/sample), `$0800`, `$4000`, `$2000`; looping (`repeat`);
+    pan-left only; `level = 0`; key-off via `$10 = $01`; and a restart onto a new start address — 80,000
+    samples.
+  - **All four generators at once** (FM ch0/ch1/ch4 + ADPCM-A ch0/ch2 + ADPCM-B, with mid-run register
+    changes and key-offs): FM+ADPCM-A+ADPCM-B reproduce ymfm `data[0]/data[1]` **24,000/24,000**; adding
+    ymfm's SSG channel (`data[2]`) to our no-SSG mix reproduces our full mix with **0 mismatches** over
+    the same 24,000 samples. (ymfm keeps the SSG in its own output slot; a driver sums it in, as we do.)
+- A 2,400-frame coin+start+A run of the real cartridge still plays (FM peak 16,225, ADPCM-A 24,500,
+  ADPCM-B 9,084); ADPCM-B's live-sample count rises from ~0.5 M to ~1.9 M, which is the correct
+  resampling rate rather than one nibble per sample.
+
+### Known gaps
+- LFO (PM/AM) is still not modelled, and the two emulators' register *timing* differs slightly, so the
+  full-game envelope is not identical to MAME even though every generator now matches ymfm sample for
+  sample.
+- ADPCM-B's `$18` dummy-read cycle (ymfm `read_ram()` on a data-register write) is not modelled. KOF '98
+  never writes `$18`, so it is not exercised by the game or by the checks above.
+
 ## [0.2.22] - 2026-12-07
 
 SSG is now **bit-exact against ymfm** too. `docs/AUDIO-FIXES.md`.

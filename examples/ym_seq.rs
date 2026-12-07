@@ -2,7 +2,7 @@
 //! `scripts/ymfm_ref.cpp` and writes raw i32 interleaved L/R at the chip's own rate.
 //!
 //!   cargo run --release --example ym_seq -- seq.txt ours.raw
-use portable_kof98::ym2610::{Ym2610, FM_RATE};
+use portable_kof98::ym2610::Ym2610;
 use std::io::Write;
 
 fn parse_u8(s: &str) -> u8 {
@@ -18,7 +18,10 @@ fn main() {
     let seq = std::fs::read_to_string(&args[1]).expect("sequence file");
     let mut chip = Ym2610::new();
     let mut out: Vec<i32> = Vec::new();
-    let ratio = FM_RATE as f64 / portable_kof98::audio::SAMPLE_RATE as f64;
+    let adpcm_rom: Vec<u8> = std::env::var("KOF98_ADPCM_ROM")
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .unwrap_or_default();
     for line in seq.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -38,8 +41,10 @@ fn main() {
                         out.push(v);
                     }
                 } else {
-                    let frames = ((n as f64) / ratio).round() as usize;
-                    let s = chip.render_at(&[], frames);
+                    // `g n` is n samples at the chip's own rate, exactly like ymfm's `generate(n)`.
+                    // Using the exact-sample entry point (not the 48 kHz `render_at`) keeps
+                    // consecutive `g` segments aligned sample-for-sample with the reference.
+                    let s = chip.render_fm_samples(&adpcm_rom, n);
                     for i in 0..(n * 2) {
                         out.push(s.get(i).copied().unwrap_or(0) as i32);
                     }

@@ -314,6 +314,59 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
   (r ≈ 0.46 vs MAME) is *not* the FM/SSG synth — it is ADPCM gain, LFO (unimplemented), and the two
   emulators' slightly different register *timing*.
 
+- **FM, SSG, ADPCM-A and ADPCM-B are now bit-exact against `ymfm`.** The reference harness
+  (`scripts/ymfm_ref.cpp` + `examples/ym_seq.rs`) feeds the same register sequence to MAME's vendored
+  `ymfm` and to this crate's `Ym2610`. After porting the operator core, the SSG engine + 2:9 resampler,
+  both ADPCM engines, and the OPN's frequency write-pair latch (all below), a single keyed channel, a
+  multi-channel FM sequence (alg 0/2/4/7, feedback), two SSG sequences, ADPCM-A (six channels, key-off,
+  short segments) and ADPCM-B (four `delta-n` rates, looping, pan, level 0, reset, restart) all reproduce
+  ymfm's raw output **sample-for-sample: 100 % identical, max abs diff 0** (FM/ADPCM on
+  `data[0]/data[1]`, SSG on `data[2]`). All four generators *at once*, with mid-run register changes and
+  key-offs, also match 24,000/24,000. The remaining difference in the full-game envelope (r ≈ 0.46 vs
+  MAME) is *not* any of the generators — it is LFO (unimplemented) and the two emulators' slightly
+  different register *timing*.
+
+## ADPCM-A and ADPCM-B: the resampling decoders
+
+They are not the same algorithm, and the ADPCM-B one is not "one nibble per sample".
+
+* **ADPCM-A** (`adpcm_a_engine`) is clocked when `env_counter & 3 == 0` — every third sample, because the
+  envelope counter skips the value whose low two bits are 3 — and its 12-bit accumulator is *held*
+  between clocks and output on every sample. The 12-bit accumulator wraps (`(acc + delta) & 0xfff`), the
+  step index walks `s_steps[49]` via `s_step_inc`, and the end check compares only the low 20 bits
+  (`((curaddress ^ end) & 0xfffff) == 0`) with an inclusive end address.
+* **ADPCM-B** (`adpcm_b_channel`) is a *resampler*. `m_position` accumulates the 16-bit `delta-n`
+  (`$19/$1A`); when it overflows 0x10000 it consumes one nibble; the output is a **linear interpolation**
+  between `m_prev_output` and `m_output` at that fractional position,
+  `(prev * ((pos ^ 0xffff) + 1) + cur * pos) >> 16`, then `* level >> (8 + rshift)` with `rshift = 1`
+  (`>> 9`). It keeps its own byte buffer (`m_buffer`/`m_nibbles`, left-justified, at least three nibbles
+  prefetched), scales the step by `s_step_scale = {57,57,57,57,77,102,128,153}/64` clamped to
+  `[127, 24576]`, and drops the final three samples of a segment (`consume_nibbles(3)` on end-of-data).
+  Playing one nibble per FM sample — which is what this crate did — is the wrong pitch and has none of
+  the interpolation.
+* ADPCM-B's control byte (`$10`) is modified by the chip: `data = (data | 0x20) & ~0x40` (external ROM
+  mode forced on, recording forced off). Its status bits (EOS/BRDY/PLAYING) are mirrored into the
+  ADPCM status port, which is how the driver knows a segment has finished.
+
+## The OPN frequency write-pair latch (why register order matters)
+
+`$A0-$AF` (and the upper bank's copies) are **latched pairs**, exactly as `ymfm_opn.cpp` implements:
+
+```
+if ((index & 0xf0) == 0xa0) {
+    latch = 0xb8 | bitfield(index, 3);
+    if (bitfield(index, 2)) m_regdata[latch] = data & 0x3f;   // $A4-$A6/$AC-$AE: latch only
+    else { m_regdata[index] = data; m_regdata[index | 4] = m_regdata[latch]; }  // $A0-$A2/$A8-$AA
+    return;
+}
+```
+
+So an upper-half write does **not** reach the register: it only latches, and the pair is applied when the
+matching lower-half byte lands. A driver that writes `$A0` *after* `$A4` keeps the previous block (four
+or more octaves low). Storing the two bytes independently — which this crate did — is order-independent
+and therefore wrong. The harness caught it: the same register bytes, written in the two orders, produced
+*the same* output on our chip and *different* output on ymfm. Both orders now match ymfm.
+
 ## FM, SSG: the ymfm port (done) and the harness
 
 `scripts/ymfm_ref.cpp` builds against MAME's vendored `ymfm` (`games/mame/3rdparty/ymfm`) and dumps the
@@ -325,8 +378,16 @@ high bank) and `g <n>` (render `n` chip-rate samples); both chips use the identi
 c++ -O2 -std=c++17 -I games/mame/3rdparty/ymfm/src scripts/ymfm_ref.cpp \
     games/mame/3rdparty/ymfm/src/ymfm_opn.cpp games/mame/3rdparty/ymfm/src/ymfm_ssg.cpp \
     games/mame/3rdparty/ymfm/src/ymfm_adpcm.cpp -o /tmp/ymfm_ref
-/tmp/ymfm_ref seq.txt ymfm.raw
+/tmp/ymfm_ref seq.txt ymfm.raw ssg.raw /path/to/v1.bin
 cargo run --release --example ym_seq -- seq.txt ours.raw
+```
+
+The whole comparison is one command, and it is what actually gates the claim below:
+
+```sh
+./scripts/ymfm-bit-exact.py --rom .roms-local/v1.bin
+# FM (ymfm data[0]/data[1]) … ADPCM-A … ADPCM-B … all four generators at once
+# all generators bit-exact against ymfm
 ```
 
 The port reproduced, item by item, from `ymfm_fm.ipp` / `ymfm_opn.h` / `ymfm_opn.cpp`:
@@ -358,8 +419,9 @@ tone counters, the 17-bit noise LFSR (`noise_state ^= (bit0 ^ bit3) << 17; >>= 1
 with its shapes, the 32-entry `s_amplitudes` table, and the exact `resample_2_9` state machine (9 SSG
 clocks per 2 output samples, divisor 9, `MixTo1` → `(s0+s1+s2)*2/27`). All bit-exact.
 
-**Still open for full-game parity:** LFO (PM/AM) is not modelled, and ADPCM gain / register timing are not
-bit-exact — FM and SSG synthesis are.
+**Still open for full-game parity:** LFO (PM/AM) is not modelled, and register *timing* differs slightly
+between the two emulators. Every sound generator on the chip (FM, SSG, ADPCM-A, ADPCM-B) is now
+bit-exact against ymfm.
 
 ## How to reproduce any of this
 
@@ -436,9 +498,14 @@ renderer used to skip entirely (`for ch in 0..3` on a 4-channel chip).
 
 ### 11.5 What is still not ymfm
 
-The FM here is a functional synth (sine table + dB envelope), not ymfm's log-sine/exp attenuation
-tables, so the *timbre* differs even when the notes and levels line up. Linking ymfm is not an option
-for this crate (no dependencies, `cargo build --offline`), so a faithful FM means porting
-`attenuation_to_volume` + `envelope_attenuation` + the phase/feedback loop. MAME's Lua register taps
-segfault on this machine, so a per-register A/B against MAME was not possible either; the numbers
-above come from the reference sources and from this board's own counters.
+**Superseded.** This section used to say that the FM here was a functional synth (sine table + dB
+envelope) rather than ymfm's log-sine/exponential-attenuation core. That is no longer true: FM, SSG and
+both ADPCM engines were subsequently ported from `ymfm_fm.ipp`/`ymfm_opn.*`/`ymfm_ssg.cpp`/
+`ymfm_adpcm.cpp` and are now **bit-exact against ymfm sample for sample** (see “FM, SSG: the ymfm port”
+and “ADPCM-A and ADPCM-B” above). Linking ymfm is still not an option for this crate (no dependencies,
+`cargo build --offline`), so the port is the point; the harness (`scripts/ymfm_ref.cpp` +
+`examples/ym_seq.rs`) is what makes it checkable instead of asserted.
+
+What genuinely remains: **LFO (PM/AM)** is not modelled, and register *timing* (when a write lands
+relative to the sample it affects) is not identical to MAME's, so a full-game WAV envelope still
+correlates with MAME rather than matching it.

@@ -29,8 +29,6 @@
 pub const CLOCK: u32 = 8_000_000;
 /// FM sample rate: `clock / 144`.
 pub const FM_RATE: u32 = CLOCK / 144;
-/// ADPCM-A is clocked every fourth FM sample.
-pub const ADPCM_A_DIV: u32 = 4;
 
 /// The MSM5205 step table (MAME `ymfm_adpcm.cpp`).
 const ADPCM_STEPS: [i32; 49] = [
@@ -68,16 +66,231 @@ struct AdpcmA {
 }
 
 /// ADPCM-B: one channel with its own pitch, limits and looping.
+///
+/// A faithful port of ymfm `adpcm_b_channel`, which is a *resampling* decoder rather than one
+/// nibble per sample: `position` accumulates `delta_n` (16.16), a nibble is consumed when it
+/// overflows, and the output is a linear interpolation between the previous and current 16-bit
+/// accumulator. Like ymfm's channel (which holds a `adpcm_b_registers &`), it owns its registers.
 #[derive(Default)]
 struct AdpcmB {
-    playing: bool,
-    address: usize,
-    nibble: bool,
-    byte: u8,
-    signal: i32,
-    step: usize,
-    /// Fixed-point pitch phase for `delta-n`; one step per FM sample.
-    phase: u32,
+    regs: [u8; 0x11],
+    /// Externally visible status bits (`$1C` reads these): EOS, BRDY, PLAYING — plus the three
+    /// internal ones ymfm keeps in the same word.
+    status: u32,
+    /// Bytes read from the sample ROM, left-justified; `nibbles` is how many 4-bit groups remain.
+    buffer: u32,
+    nibbles: u32,
+    /// Fractional position inside the current nibble, 16.16 (only the low 16 bits are kept).
+    position: u32,
+    /// Current byte address. `None` is ymfm's `LATCH_ADDRESS`: the start register is picked up on
+    /// the first access, because a driver may program it *after* the control byte.
+    address: Option<u32>,
+    accumulator: i32,
+    output: i32,
+    prev_output: i32,
+    step: i32,
+}
+
+impl AdpcmB {
+    const STATUS_EOS: u32 = 0x01;
+    const STATUS_BRDY: u32 = 0x02;
+    const STATUS_PLAYING: u32 = 0x04;
+    const INTERNAL_DRAIN: u32 = 0x08;
+    const INTERNAL_PLAYING: u32 = 0x10;
+    const INTERNAL_SUPPRESS_WRITE: u32 = 0x20;
+
+    const STEP_MIN: i32 = 127;
+    const STEP_MAX: i32 = 24576;
+
+    /// ymfm `adpcm_b_registers::reset` + `adpcm_b_channel::reset`: registers cleared except for a
+    /// wide-open limit, and the channel idle with a ready flag.
+    fn new() -> Self {
+        let mut b = Self::default();
+        for r in &mut b.regs[0x0C..=0x0D] {
+            *r = 0xFF;
+        }
+        b.reset_channel();
+        b
+    }
+
+    fn reset_channel(&mut self) {
+        self.status = Self::STATUS_BRDY;
+        self.buffer = 0;
+        self.nibbles = 0;
+        self.position = 0;
+        self.address = Some(0);
+        self.accumulator = 0;
+        self.output = 0;
+        self.prev_output = 0;
+        self.step = Self::STEP_MIN;
+    }
+
+    fn set_status(&mut self, set: u32, reset: u32) {
+        self.status = (self.status & !reset) | set;
+    }
+
+    fn playing(&self) -> bool {
+        self.status & Self::INTERNAL_PLAYING != 0
+    }
+
+    // The register getters of ymfm `adpcm_b_registers`. Only the ones this channel reads are here.
+    fn start(&self) -> u32 {
+        self.regs[0x02] as u32 | (self.regs[0x03] as u32) << 8
+    }
+    fn end(&self) -> u32 {
+        self.regs[0x04] as u32 | (self.regs[0x05] as u32) << 8
+    }
+    fn limit(&self) -> u32 {
+        self.regs[0x0C] as u32 | (self.regs[0x0D] as u32) << 8
+    }
+    fn delta_n(&self) -> u32 {
+        self.regs[0x09] as u32 | (self.regs[0x0A] as u32) << 8
+    }
+
+    /// ymfm `advance_address`: step one byte, reporting `true` when the end address is reached.
+    fn advance_address(&mut self) -> bool {
+        // The YM2610 always uses a shift of 8 (256-byte units).
+        const SHIFT: u32 = 8;
+        let Some(addr) = self.address else {
+            return false;
+        };
+        let mask = (1 << SHIFT) - 1;
+        if addr & mask == mask {
+            let unit = addr >> SHIFT;
+            if unit == self.end() {
+                return true;
+            } else if unit == self.limit() {
+                self.address = Some(0);
+                return false;
+            }
+        }
+        self.address = Some((addr + 1) & 0xFF_FFFF);
+        false
+    }
+
+    /// ymfm `request_data` on the YM2610's external-ROM path: append the byte at the current
+    /// address and advance, reporting `true` when that byte was the last one of the segment.
+    fn request_data(&mut self, rom: &[u8]) -> bool {
+        if self.address.is_none() {
+            self.address = Some(self.start() << 8);
+        }
+        let addr = self.address.unwrap_or(0) as usize;
+        let data = rom.get(addr).copied().unwrap_or(0);
+        self.buffer |= (data as u32) << (24 - 4 * self.nibbles);
+        self.nibbles += 2;
+        self.advance_address()
+    }
+
+    /// ymfm `consume_nibbles`: take `count` nibbles off the front of the buffer.
+    fn consume_nibbles(&mut self, count: u32) -> u32 {
+        let result = self.buffer >> (32 - 4 * count);
+        self.buffer <<= 4 * count;
+        self.nibbles = self.nibbles.saturating_sub(count);
+        result
+    }
+
+    /// ymfm `adpcm_b_channel::write`: only the control register (`$10`) does anything here.
+    ///
+    /// ymfm also gives `$18` (the data register) a side effect — an external, non-record write runs a
+    /// `read_ram()` cycle that consumes two nibbles and advances the address — which is how a driver
+    /// can prime the decoder. That path is not modelled: KOF '98 never writes `$18` (its bank-0 `$08`
+    /// writes are the SSG volumes), and an unexercised port is worse than an honest gap.
+    fn write(&mut self, reg: usize, value: u8) {
+        self.regs[reg & 0x0F] = value;
+        if reg & 0x0F == 0x00 {
+            if self.regs[0x00] & 0x01 != 0 {
+                // Reset flag: stops playback and holds the output, but keeps PLAYING visible.
+                let eos = if self.playing() { Self::STATUS_EOS } else { 0 };
+                self.set_status(Self::STATUS_BRDY | eos, Self::INTERNAL_PLAYING);
+            } else {
+                // All other modes set up for an operation.
+                self.set_status(
+                    Self::STATUS_BRDY,
+                    Self::STATUS_PLAYING
+                        | Self::INTERNAL_DRAIN
+                        | Self::INTERNAL_PLAYING
+                        | Self::INTERNAL_SUPPRESS_WRITE,
+                );
+                // Latch the address at the next access: the driver may program start/end after
+                // this command byte.
+                self.address = None;
+                if self.regs[0x00] & 0x80 != 0 {
+                    self.buffer = 0;
+                    self.nibbles = 0;
+                    self.position = 0;
+                    self.accumulator = 0;
+                    self.step = Self::STEP_MIN;
+                    self.output = 0;
+                    self.set_status(
+                        Self::STATUS_PLAYING | Self::INTERNAL_PLAYING,
+                        Self::STATUS_EOS,
+                    );
+                }
+            }
+        }
+    }
+
+    /// ymfm `adpcm_b_channel::clock`. `rom` is the sample ROM; called once per FM sample.
+    fn clock(&mut self, rom: &[u8]) {
+        // Only process if active (recording is not supported and is forced off on this chip).
+        if self.regs[0x00] & 0x80 == 0 || !self.playing() {
+            self.prev_output = self.output;
+            self.position = 0;
+            self.set_status(0, Self::INTERNAL_PLAYING);
+            return;
+        }
+
+        // Advance the fractional position by the pitch step; one nibble per overflow.
+        let position = self.position.wrapping_add(self.delta_n());
+        self.position = position & 0xFFFF;
+        if position < 0x10000 {
+            return;
+        }
+
+        if self.nibbles != 0 {
+            let data = self.consume_nibbles(1);
+            let lo = (data & 7) as i32;
+            let mut delta = (2 * lo + 1) * self.step / 8;
+            if data & 8 != 0 {
+                delta = -delta;
+            }
+            self.accumulator = (self.accumulator + delta).clamp(-32768, 32767);
+            // ymfm `s_step_scale`: 0.9, 0.9, 0.9, 0.9, 1.2, 1.6, 2.0, 2.4 (scaled by 64).
+            const STEP_SCALE: [i32; 8] = [57, 57, 57, 57, 77, 102, 128, 153];
+            self.step =
+                (self.step * STEP_SCALE[lo as usize] / 64).clamp(Self::STEP_MIN, Self::STEP_MAX);
+            self.prev_output = self.output;
+            self.output = self.accumulator;
+
+            if self.nibbles == 0 {
+                // Drained: end of sample, or a repeat point.
+                self.accumulator = 0;
+                self.step = Self::STEP_MIN;
+                self.set_status(Self::STATUS_EOS, 0);
+                if self.regs[0x00] & 0x10 == 0 {
+                    self.set_status(0, Self::INTERNAL_PLAYING);
+                }
+            }
+        }
+
+        // Keep at least three nibbles buffered, and handle the end of the segment.
+        if self.playing() && self.nibbles < 3 && self.request_data(rom) {
+            // The final three samples are not played.
+            self.consume_nibbles(3);
+            debug_assert_eq!(self.nibbles, 1);
+            if self.regs[0x00] & 0x10 != 0 {
+                self.address = Some(self.start() << 8);
+            }
+        }
+    }
+
+    /// ymfm `adpcm_b_channel::output` with `rshift = 1` (OPNB): interpolate, then apply the level.
+    fn sample(&self) -> i32 {
+        let pos = self.position as i32;
+        let result =
+            (self.prev_output * ((self.position as i32 ^ 0xFFFF) + 1) + self.output * pos) >> 16;
+        (result as i64 * self.regs[0x0B] as i64 >> 9) as i32
+    }
 }
 
 /// One SSG tone channel.
@@ -229,11 +442,9 @@ pub struct Ym2610 {
     addr: [u8; 2],
     regs: [[u8; 0x100]; 2],
     ticks: u64,
-    adpcm_a_div: u32,
     adpcm_a: [AdpcmA; 6],
     adpcm_b: AdpcmB,
-    /// ADPCM-B registers, indexed internally ($00-$0F): chip addresses $10-$1B map here.
-    adpcm_b_regs: [u8; 0x10],
+    /// ADPCM-B registers live in `AdpcmB::regs` (ymfm keeps them in the channel).
     ssg_tone_count: [u32; 3],
     ssg_tone_state: [u32; 3],
     ssg_noise_count: u32,
@@ -243,6 +454,10 @@ pub struct Ym2610 {
     ssg_sampindex: u32,
     ssg_last: [i32; 3],
     fm: [FmChannel; 6],
+    /// OPN write-pair latch for the `$A0-$AF` frequency registers (ymfm
+    /// `opn_registers_base::write`): slot 0 is the `$A0-$A7` group, slot 1 the `$A8-$AF` group,
+    /// shared by both address banks. An upper-half write only lands here.
+    fm_latch: [u8; 2],
     /// Timer state, in Z80 clocks (the MVS Z80 is 4 MHz; the YM2610 clock is 8 MHz).
     ///
     /// OPNA `$27` is a control word: bit0/1 = load timer A/B, bit2/3 = enable its IRQ, bit4/5 =
@@ -315,10 +530,8 @@ impl Ym2610 {
             addr: [0; 2],
             regs,
             ticks: 0,
-            adpcm_a_div: 0,
             adpcm_a: [AdpcmA::default(); 6],
-            adpcm_b: AdpcmB::default(),
-            adpcm_b_regs: [0; 0x10],
+            adpcm_b: AdpcmB::new(),
             ssg_tone_count: [0; 3],
             ssg_tone_state: [0; 3],
             ssg_noise_count: 0,
@@ -328,6 +541,7 @@ impl Ym2610 {
             ssg_sampindex: 0,
             ssg_last: [0; 3],
             fm: [FmChannel::default(); 6],
+            fm_latch: [0; 2],
             timer_a_due: None,
             timer_b_due: None,
             timer_a_period: 4_096,
@@ -376,7 +590,11 @@ impl Ym2610 {
         {
             eprintln!("[ym] bank{chip} port{port} ${reg:02x} = {value:#04x}");
         }
-        self.regs[chip][reg] = value;
+        // The `$A0-$AF` frequency registers are written as latched pairs, so `write_fm` owns the
+        // register file for them: an upper-half write must not overwrite the applied value there.
+        if !(0xA0..=0xAF).contains(&reg) {
+            self.regs[chip][reg] = value;
+        }
         if reg == 0x28 {
             self.stats.keyon_vals[value as usize] += 1;
         }
@@ -766,7 +984,6 @@ impl Ym2610 {
                     }
                     if off {
                         self.adpcm_a[ch].playing = false;
-                        self.adpcm_a[ch].signal = 0;
                     } else {
                         // A start address register is in 256-byte units (`<< ADPCM_ADDRESS_SHIFT`).
                         let start = self.adpcm_start(ch) << ADPCM_ADDRESS_SHIFT;
@@ -807,54 +1024,23 @@ impl Ym2610 {
 
     // ---------------------------------------------------------------- ADPCM-B
 
+    /// ADPCM-B control/data writes. `$10` (internal `$00`) is the control word; the YM2610 forces
+    /// `data | $20 & ~$40` on it (ymfm `ym2610::write_data`): external-ROM mode on, recording off.
     fn write_adpcm_b(&mut self, reg: usize, value: u8) {
-        self.adpcm_b_regs[reg & 0x0F] = value;
-        if reg == 0x00 {
-            if std::env::var_os("KOF98_YM_TRACE").is_some() {
-                use std::sync::atomic::{AtomicU64, Ordering};
-                static N: AtomicU64 = AtomicU64::new(0);
-                let n = N.fetch_add(1, Ordering::Relaxed);
-                if n < 12 {
-                    eprintln!("[ym] ADPCM-B control $10 = {value:#04x}");
-                }
-            }
-            if value & 0x01 != 0 {
-                self.adpcm_b = AdpcmB::default();
-            } else if value & 0x80 != 0 {
-                self.stats.adpcm_b_keyons += 1;
-                // ADPCM-B's start address lives in its own registers ($12/$13 = `adpcm_b_regs[2..4]`),
-                // *not* in the low-bank `regs[0][$02..]` (those are SSG registers). Reading the SSG
-                // pair here played every ADPCM-B segment from near the start of the sample ROM.
-                let start = self.adpcm_b_start_addr();
-                if std::env::var_os("KOF98_YM_TRACE").is_some() && self.stats.adpcm_b_keyons <= 8 {
-                    eprintln!(
-                        "[ym] ADPCM-B key-on: start=${start:06x} end=${:06x}",
-                        self.adpcm_b_bound().saturating_sub(1)
-                    );
-                }
-                self.adpcm_b.playing = true;
-                self.adpcm_b.address = start;
-                self.adpcm_b.nibble = false;
-                self.adpcm_b.byte = 0;
-                self.adpcm_b.signal = 0;
-                self.adpcm_b.step = 0;
-                self.adpcm_b.phase = 0;
-            } else {
-                self.adpcm_b.playing = false;
+        let value = if reg == 0x00 {
+            (value | 0x20) & !0x40
+        } else {
+            value
+        };
+        if reg == 0x00 && std::env::var_os("KOF98_YM_TRACE").is_some() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            if N.fetch_add(1, Ordering::Relaxed) < 12 {
+                eprintln!("[ym] ADPCM-B control $10 = {value:#04x}");
             }
         }
-    }
-
-    /// The ADPCM-B start address in sample-ROM bytes: the 16-bit register counts 256-byte units.
-    fn adpcm_b_start_addr(&self) -> usize {
-        (self.adpcm_b_regs[0x02] as usize | ((self.adpcm_b_regs[0x03] as usize) << 8))
-            << ADPCM_ADDRESS_SHIFT
-    }
-
-    /// Exclusive bound of the ADPCM-B segment (`(end + 1) << shift`), the point ymfm stops at.
-    fn adpcm_b_bound(&self) -> usize {
-        ((self.adpcm_b_regs[0x04] as usize | ((self.adpcm_b_regs[0x05] as usize) << 8)) + 1)
-            << ADPCM_ADDRESS_SHIFT
+        self.stats.adpcm_b_keyons += (reg == 0x00 && value & 0x80 != 0 && value & 0x01 == 0) as u64;
+        self.adpcm_b.write(reg, value);
     }
 
     // ---------------------------------------------------------------- FM registers
@@ -907,22 +1093,38 @@ impl Ym2610 {
             self.fm[ch].rr[op] = value & 0x0F;
             return;
         }
+        // `$A0-$AF` (both banks) are written as latched pairs (ymfm `opn_registers_base::write`):
+        // an upper-half write (`$A4-$A6`) only latches, and the value reaches the register when
+        // the matching lower-half byte (`$A0-$A2`) is written. That is how the real OPN behaves —
+        // a driver that writes `$A0` *after* `$A4` really does keep the old block, four octaves
+        // below what the register bytes naively imply.
+        if (0xA0..=0xAF).contains(&reg) {
+            if reg & 3 == 3 {
+                // $A3/$A7/$AB/$AF: no such register on any OPN.
+                return;
+            }
+            let slot = (reg >> 3) & 1;
+            if reg & 4 != 0 {
+                // Upper half: latch only (ymfm keeps just the low 6 bits).
+                self.fm_latch[slot] = value & 0x3F;
+            } else {
+                // Lower half: the byte lands, and the latched upper half is applied alongside it.
+                self.regs[bank][reg] = value;
+                let hi = self.fm_latch[slot];
+                self.regs[bank][reg | 4] = hi;
+                // `$A8-$AA`/`$AC-$AE` are the OPNB multi-frequency registers, not a channel pair.
+                if slot == 0 {
+                    let ch = base + (reg & 3);
+                    // ymfm packs `block_freq = (($A4 & 0x3f) << 8) | $A0`: fnum is 11 bits, its low 8
+                    // from `$A0`; `$A4` bits 0-2 are fnum 8-10 and bits 3-5 the 3-bit block.
+                    let v = hi as u16;
+                    self.fm[ch].block = ((v >> 3) & 7) as u8;
+                    self.fm[ch].fnum = (value as u16) | ((v & 0x07) << 8);
+                }
+            }
+            return;
+        }
         match reg {
-            0xA0..=0xA2 => {
-                let ch = base + (reg - 0xA0);
-                // ymfm packs `block_freq = (($A4 & 0x3f) << 8) | $A0`, so fnum is 11 bits and its
-                // low 8 come from $A0.
-                self.fm[ch].fnum = (self.fm[ch].fnum & 0x0700) | value as u16;
-            }
-            0xA4..=0xA6 => {
-                let ch = base + (reg - 0xA4);
-                // $A4 bits 0-2 are fnum bits 8-10; bits 3-5 are the 3-bit block (ymfm `ch_block_freq`).
-                // (This is not the datasheet's bits 2-4 / 0-1 packing — using that put every note an
-                // octave or two off, and was the last FM pitch discrepancy against ymfm.)
-                let v = value as u16;
-                self.fm[ch].block = ((v >> 3) & 7) as u8;
-                self.fm[ch].fnum = (self.fm[ch].fnum & 0x00FF) | ((v & 0x07) << 8);
-            }
             0xB0..=0xB2 => {
                 // Feedback and algorithm. Key on/off is *not* here on this chip: it is the `$28-$2A`
                 // pair (one register per low channel, bit 3 / bit 7), handled in `write_low_bank`.
@@ -1133,47 +1335,6 @@ impl Ym2610 {
         c.signal
     }
 
-    /// One ADPCM-B sample, 16-bit accumulator.
-    fn adpcm_b_step(&mut self, rom: &[u8]) -> i32 {
-        let bound = self.adpcm_b_bound();
-        let repeat = self.adpcm_b_regs[0x00] & 0x10 != 0;
-        let restart = self.adpcm_b_start_addr();
-        let level = (self.adpcm_b_regs[0x0B] as i32).min(255);
-        let b = &mut self.adpcm_b;
-        if !b.playing {
-            return 0;
-        }
-        if !b.nibble {
-            // ymfm's `at_end()` is `curaddress == ((end + 1) << shift) - 1`, checked when it is about
-            // to fetch a byte; so stop when the *next* byte to read reaches the bound.
-            if b.address >= bound {
-                if repeat {
-                    b.address = restart;
-                } else {
-                    b.playing = false;
-                    // ymfm reports a finished ADPCM-B channel through the ADPCM status port: bit 7 is
-                    // the live EOS (mirrored into bit 6), and the driver waits for it before starting
-                    // the next segment. Without it the KOF '98 driver polled EOS ~57k times, re-writing
-                    // $1C and $10 forever and never programming an instrument.
-                    self.eos_status |= 0xC0;
-                    return 0;
-                }
-            }
-            b.byte = rom.get(b.address).copied().unwrap_or(0);
-            b.address = b.address.wrapping_add(1);
-        }
-        let data = if b.nibble { b.byte & 0x0F } else { b.byte >> 4 };
-        b.nibble = !b.nibble;
-        let delta = (2 * (data as i32 & 7) + 1) * ADPCM_STEPS[b.step] / 8;
-        let delta = if data & 8 != 0 { -delta } else { delta };
-        b.signal = (b.signal + delta).clamp(-32768, 32767);
-        let step = b.step as i32 + STEP_INC[(data & 7) as usize];
-        b.step = step.clamp(0, 48) as usize;
-        // ymfm `adpcm_b_channel::output`: `(result * level) >> (8 + rshift)` with rshift = 1 on the
-        // OPNB, i.e. /512, not /256.
-        (b.signal as i64 * (level as i64) / 512) as i32
-    }
-
     /// Render `frames` stereo samples at 48 kHz from the currently programmed state.
     pub fn render(&mut self, adpcm_rom: &[u8], frames: usize, out: &mut Vec<i16>) {
         let samples = self.render_at(adpcm_rom, frames);
@@ -1197,8 +1358,12 @@ impl Ym2610 {
         }
     }
 
-    /// Render `frames` stereo samples at the chip's own rate.
-    pub fn render_at(&mut self, adpcm_rom: &[u8], frames: usize) -> Vec<i16> {
+    /// Render exactly `samples` stereo samples at the chip's own rate (`FM_RATE`).
+    ///
+    /// This is the reference-harness entry point: it advances the chip by exactly `samples`
+    /// clocks with no 48 kHz rounding, so consecutive calls line up with ymfm's `generate(n)`
+    /// call-for-call. (`render_at` is the same renderer with the *batch* converted from frames.)
+    pub fn render_fm_samples(&mut self, adpcm_rom: &[u8], samples: usize) -> Vec<i16> {
         // ymfm re-caches every channel after a register write (`m_modified_channels`); do it once
         // before rendering this batch (writes happen between render calls).
         if self.fm_modified {
@@ -1207,10 +1372,8 @@ impl Ym2610 {
             }
             self.fm_modified = false;
         }
-        let samples_needed =
-            (frames as f64 * FM_RATE as f64 / crate::audio::SAMPLE_RATE as f64).ceil() as usize + 2;
-        let mut out = Vec::with_capacity(samples_needed * 2);
-        for _ in 0..samples_needed {
+        let mut out = Vec::with_capacity(samples * 2);
+        for _ in 0..samples {
             let mut left = 0i32;
             let mut right = 0i32;
             let mut mix_ssg = 0i32;
@@ -1260,14 +1423,20 @@ impl Ym2610 {
                 }
             }
 
-            // ADPCM-A: clocked every fourth FM sample.
-            if self.adpcm_a_div == 0 {
-                // ymfm `adpcm_a_channel::output`: both levels are attenuations, so they are XORed
-                // with their maximum. `vol >= 63` is silence. The volume is a multiplier plus a
-                // shift, and the 12-bit accumulator is sign-extended and scaled 16x.
+            // ADPCM-A: ymfm clocks it once whenever `env_counter & 3 == 0` (the same tick as the FM
+            // envelope) — which, because of the env skip, is every 3rd sample, not every 4th. The
+            // accumulator is *held* between clocks and output every sample.
+            if self.env_counter & 3 == 0 {
+                for ch in 0..6 {
+                    self.adpcm_a_step(ch, adpcm_rom);
+                }
+            }
+            {
+                // ymfm `adpcm_a_channel::output`: both levels are attenuations, XORed with their
+                // maximum. `vol >= 63` is silence. The 12-bit accumulator is sign-extended and scaled.
                 let total = self.adpcm_total_level() as i32;
                 for ch in 0..6 {
-                    let acc = self.adpcm_a_step(ch, adpcm_rom);
+                    let acc = self.adpcm_a[ch].signal;
                     let instr = self.adpcm_level(ch) as i32;
                     let vol = (instr ^ 0x1F) + (total ^ 0x3F);
                     if vol >= 63 {
@@ -1288,18 +1457,23 @@ impl Ym2610 {
                     }
                 }
             }
-            self.adpcm_a_div = (self.adpcm_a_div + 1) % ADPCM_A_DIV;
 
-            // ADPCM-B: every FM sample.
+            // ADPCM-B: clocked every FM sample (ymfm `clock_fm_and_adpcm`), then interpolated out.
             {
-                let v = self.adpcm_b_step(adpcm_rom);
+                self.adpcm_b.clock(adpcm_rom);
+                // ymfm mirrors the channel's live EOS into the status word's bits 6/7; the driver
+                // polls bit 7 through `$1C`/the status port before starting the next segment.
+                let live = self.adpcm_b.status & AdpcmB::STATUS_EOS != 0;
+                self.eos_status = (self.eos_status & 0x3F) | if live { 0xC0 } else { 0 };
+
+                let v = self.adpcm_b.sample();
                 // `KOF98_ADPCM_B_PAN=<hex>`: diagnostic. KOF '98 never writes `$11` (pan) and ymfm
                 // resets it to 0, which is silence — so this says whether the streamed audio that the
                 // driver is already producing would be audible with a pan.
                 let pan = if self.b_pan_override != 0 {
                     self.b_pan_override
                 } else {
-                    self.adpcm_b_regs[0x01]
+                    self.adpcm_b.regs[0x01]
                 };
                 if pan & 0x80 != 0 {
                     left += v;
@@ -1336,6 +1510,13 @@ impl Ym2610 {
             self.ticks += 1;
         }
         out
+    }
+
+    /// Render `frames` stereo samples at 48 kHz, oversampled from the chip rate.
+    pub fn render_at(&mut self, adpcm_rom: &[u8], frames: usize) -> Vec<i16> {
+        let samples_needed =
+            (frames as f64 * FM_RATE as f64 / crate::audio::SAMPLE_RATE as f64).ceil() as usize + 2;
+        self.render_fm_samples(adpcm_rom, samples_needed)
     }
 }
 
@@ -1519,6 +1700,11 @@ mod tests {
         reg(&mut ym, 0, 0x15, 0x00); // end high
         reg(&mut ym, 0, 0x1B, 0xFF); // level
         reg(&mut ym, 0, 0x11, 0xC0); // pan L+R
+                                     // ADPCM-B is a *resampling* decoder (ymfm `adpcm_b_channel`): `position` accumulates this
+                                     // 16-bit `delta-n` and a nibble is consumed when it overflows, so `$FFFF` is ~one nibble
+                                     // per sample. With `delta-n = 0` nothing is ever decoded, exactly as on the real chip.
+        reg(&mut ym, 0, 0x19, 0xFF);
+        reg(&mut ym, 0, 0x1A, 0xFF);
         reg(&mut ym, 0, 0x10, 0x80); // execute (key on)
         assert_eq!(ym.stats.adpcm_b_keyons, 1);
 
@@ -1545,6 +1731,8 @@ mod tests {
         reg(&mut ym, 0, 0x15, 0x00);
         reg(&mut ym, 0, 0x1B, 0xFF); // level
         reg(&mut ym, 0, 0x11, 0xC0); // pan L+R
+        reg(&mut ym, 0, 0x19, 0xFF); // delta-n ~ one nibble per sample (see the sound test above)
+        reg(&mut ym, 0, 0x1A, 0xFF);
         reg(&mut ym, 0, 0x10, 0x80); // execute
 
         let mut rom = vec![0u8; 0x5000];
@@ -1598,8 +1786,10 @@ mod tests {
             reg(&mut ym, 0, 0x70 + o, 0x00); // SR
             reg(&mut ym, 0, 0x80 + o, 0x0F); // SL=0, RR=15
         }
-        reg(&mut ym, 0, 0xA0, 0x69); // F-Num low
+        // `$A4` first: the `$A0-$AF` frequency registers are written as latched pairs, so the high
+        // byte is only applied when the low byte lands (see `fm_frequency_registers_latch_as_pairs`).
         reg(&mut ym, 0, 0xA4, 0x14); // block 5, F-Num high (block 0 would be ~16 Hz)
+        reg(&mut ym, 0, 0xA0, 0x69); // F-Num low
         reg(&mut ym, 0, 0xB4, 0xC0); // pan L+R
         reg(&mut ym, 0, 0xB0, 0x07); // algorithm 7 (key on is *not* here on this chip)
                                      // `$28`: bits 0-1 = channel, bit 2 = bank, bits 4-7 = operator mask (ymfm's decode).
@@ -1641,8 +1831,8 @@ mod tests {
         // fnum = 0x269 (617), block = 6: 617 * 2^5 / 2^20 * 55555.6 = 1046 Hz. Under ymfm's
         // `block_freq = (($A4 & 0x3f) << 8) | $A0`, `$A4` bits 0-2 are fnum bits 8-10 and bits 3-5
         // are the block, so block 6 + fnum hi 2 is `$A4 = (6 << 3) | 2 = 0x32`.
-        reg(&mut ym, 0, 0xA0, 0x69);
         reg(&mut ym, 0, 0xA4, 0x32);
+        reg(&mut ym, 0, 0xA0, 0x69);
         reg(&mut ym, 0, 0xB0, 0x07);
         reg(&mut ym, 0, 0xB4, 0xC0);
         reg(&mut ym, 0, 0x28, 0xF0);
@@ -1664,8 +1854,8 @@ mod tests {
         reg(&mut ym2, 0, 0x60, 0x00);
         reg(&mut ym2, 0, 0x70, 0x00);
         reg(&mut ym2, 0, 0x80, 0x0F);
-        reg(&mut ym2, 0, 0xA0, 0x69);
         reg(&mut ym2, 0, 0xA4, 0x32);
+        reg(&mut ym2, 0, 0xA0, 0x69);
         reg(&mut ym2, 0, 0xB0, 0x07);
         reg(&mut ym2, 0, 0xB4, 0xC0);
         reg(&mut ym2, 0, 0x28, 0xF0);
@@ -1682,6 +1872,53 @@ mod tests {
             (600.0..1600.0).contains(&hz),
             "expected a ~1 kHz tone, render() measured {hz:.0} Hz, render_at() {chz:.0} Hz"
         );
+    }
+
+    #[test]
+    fn fm_frequency_registers_latch_as_pairs() {
+        // `$A0-$AF` are latched pairs on the OPN (ymfm `opn_registers_base::write`): an upper-half
+        // write only latches, and the pair is applied when the lower half lands. A driver that
+        // writes `$A0` after `$A4` therefore keeps the old block. Verified against ymfm: the same
+        // register bytes produce the same output whichever order the driver uses.
+        let mut ym = Ym2610::new();
+        for op in 0..4usize {
+            let o = (op * 4) as u8;
+            reg(&mut ym, 0, 0x30 + o, 0x01);
+            reg(&mut ym, 0, 0x40 + o, 0x00);
+            reg(&mut ym, 0, 0x50 + o, 0x1F);
+        }
+        reg(&mut ym, 0, 0xB0, 0x07); // algorithm 7
+        reg(&mut ym, 0, 0xB4, 0xC0); // pan L+R
+
+        // Upper half first: it is only latched, so nothing changes yet.
+        reg(&mut ym, 0, 0xA4, 0x14); // block 5
+        assert_eq!(
+            ym.reg_values(0, &[0xA4])[0],
+            0x00,
+            "$A4 must not land on its own"
+        );
+        assert_eq!(ym.reg_values(0, &[0xA0])[0], 0x00);
+
+        // Writing the low half applies both bytes.
+        reg(&mut ym, 0, 0xA0, 0x69);
+        assert_eq!(ym.reg_values(0, &[0xA0])[0], 0x69);
+        assert_eq!(
+            ym.reg_values(0, &[0xA4])[0],
+            0x14,
+            "the latched upper half is applied with the lower half"
+        );
+
+        // The reverse order latches `$A4` without applying it: the applied block stays at 5 from
+        // the pair above, and a fresh `$A0` picks the new latch up.
+        reg(&mut ym, 0, 0xA4, 0x08); // block 1 in the latch
+        assert_eq!(
+            ym.reg_values(0, &[0xA4])[0],
+            0x14,
+            "still the previously applied value"
+        );
+        reg(&mut ym, 0, 0xA0, 0x20);
+        assert_eq!(ym.reg_values(0, &[0xA0])[0], 0x20);
+        assert_eq!(ym.reg_values(0, &[0xA4])[0], 0x08);
     }
 
     #[test]
