@@ -2,6 +2,33 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.7] - 2026-12-07
+
+`$FD17` traced to the note engine. `docs/AUDIO-EVENTS.md` §10.
+
+### Added
+- Two counters and a histogram printed by `audio`: the M1 note dispatcher's **note-on path**
+  (`$0391`) vs **note-off path** (`$03AA`), and the distribution of the note value at `$0368`.
+
+### Findings (2,400 frames, coin + start + A)
+- **`$0AB6` is `A + B`**, so `$FD17 = C + B` — a small channel/base index, not a note (the two return
+  paths differ only in whether the flags are refreshed, which is what the `EX AF,AF'` pair around
+  `LD ($FD17),A` is for).
+- **`$0368` is the note dispatcher**: `LD A,($FD99)` picks the mode, then `LD A,D` / `JP Z,$03AA` — a
+  **note value of 0 means note off**. `$03A7` writes `$80 | $26FF[channel]` to bank-1 register 0
+  (`$26C9`), i.e. bit 7 set = key-off, then clears the ADPCM flag register `$1C`.
+- **99.75% of its calls are note-off**: note-on path 31, note-off path 12,153, and the real note entry
+  `$0368` (with a note value) only twice (value `$F0`).
+- The two opcodes the interpreter spends its time in — `$39` (1,144×) and `$3B` (889×) — end at
+  `$1DC7: LD A,C; JP $03A7`, i.e. they are **"switch channel `$FD17 - 8` off"**.
+
+### Conclusion
+With §8 (the song streamer `$2170` never runs, so the ring is never filled), the sequence is now
+complete: no song is loaded → the interpreter is fed bytes that resolve to the note-off opcode → the
+note path is never asked to play. The chip, mixer, pitch, levels and the 68k→Z80 link are all measured
+correct. The remaining work is upstream of the audio path: what should set the script pointer consumed
+at `$2170`.
+
 ## [0.2.6] - 2026-12-07
 
 Inside the M1 music engine. `docs/AUDIO-EVENTS.md` §9 has the interpreter, the opcode statistics and
