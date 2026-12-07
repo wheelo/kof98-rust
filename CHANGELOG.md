@@ -2,6 +2,23 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.20] - 2026-12-07
+
+A ymfm reference harness, and the exact FM divergence measured. `docs/AUDIO-FIXES.md`.
+
+### Added
+- `scripts/ymfm_ref.cpp` — builds against MAME's vendored `ymfm` and dumps the YM2610's raw FM output for
+  a `w/g` register sequence.
+- `examples/ym_seq.rs` — feeds the **same** sequence to this crate's `Ym2610`, so the two outputs can be
+  compared sample by sample.
+
+### Findings (single keyed FM channel, ch0 alg 7)
+- Both chips produce the **same peak** (16336), so our output scale already matches ymfm's `>>1`/`clamp16`.
+- But the waveforms are essentially uncorrelated (**r ≈ 0.01**): the gap is the synthesis itself — our
+  direct-sine + linear-amp operator vs ymfm's 4.8 log-sine waveform table, integer `phase_step`, and
+  log-domain `compute_volume`. The exact algorithm to port is written down in `docs/AUDIO-FIXES.md`.
+- The `ym2610` constructor masks channels `0x36` by default (silences ch0/ch3); the harness passes `0x3f`.
+
 ## [0.2.19] - 2026-12-07
 
 A real MAME audio comparison, and the "still open" list brought up to date. `docs/AUDIO-FIXES.md`.
