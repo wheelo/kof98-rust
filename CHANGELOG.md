@@ -2,6 +2,35 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.2] - 2026-12-07
+
+`docs/AUDIO-RADAR.md` is the write-up: the symptom ("sounds like a radar, the voices are only faintly
+there"), the measurement method and the two faults.
+
+### Fixed
+- **FM was transposed up 36x.** ymfm's `fm_operator::phase()` is `m_phase >> 10` and the waveform is
+  indexed by `phase & 0x3FF`, so one cycle is **2^20 phase units** and a note is
+  `fnum * 2^(block-1) * multiple / 2^20` cycles per sample — the clock and the sample rate cancel. The
+  model still multiplied by `CLOCK / 2^20 / 4 / FM_RATE`, which leaves a factor of 36, so every note
+  played between 1.1 and 1.4 kHz instead of 50-350 Hz: the melody collapsed into a repeating beep.
+  Measured on the FM solo: 13,241 zero crossings/s and a constant 1164-1350 Hz tone before, 390/s and
+  198/52 Hz after; MAME's same seconds measure 314/86/60 Hz. Pinned by
+  `ym2610::tests::fm_pitch_matches_the_opn_formula` (a 1 kHz register set measures **1045 Hz** against
+  1046 Hz predicted, at the chip rate and after the 48 kHz resample).
+- **The FM sine was a 64-step staircase.** Linear interpolation between table entries; a zero-order
+  hold put energy at every multiple of 64x the note, which is heard as a metallic edge.
+
+### Added
+- **`KOF98_AUDIO_SOLO=fm|a|b|ssg`** keeps one generator in the mix, so a WAV can be measured a source
+  at a time. That is what separated the two faults: after the pitch fix, FM measures 97-390
+  zero crossings/s while every remaining high-frequency window is ADPCM-A (9,461 and 6,390).
+- `audio` also prints `ym2610 levels` (per-source peak and live samples) and the `$28` value histogram.
+
+### Known gaps (updated)
+- The driver on this board keys ADPCM-A 32 times in a run where MAME keys it 0 times (all of MAME's
+  `$100` writes are key-offs), so the two drivers are still taking different paths; the same song is
+  not guaranteed yet, only music in the right register. ADPCM-B is silent on both (pan 0).
+
 ## [0.2.1] - 2026-12-07
 
 Sound. The board's YM2610 side was rewritten against `danilopaulinodasilva/kof98recomp`'s runtime
