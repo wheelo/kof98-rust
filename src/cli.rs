@@ -2005,6 +2005,14 @@ fn render_frame_png(
     let mut lspc = crate::video::Lspc::new();
     lspc.set_zoom_rom(&mvs.l0);
     lspc.set_animation(mvs.anim_counter, mvs.anim_disabled);
+    // `KOF98_LAYERS=sprites|fix`: draw only one layer. "Which layer is misplaced" is unanswerable
+    // from a composite frame; one layer at a time is a measurement (the video twin of
+    // `KOF98_AUDIO_SOLO`).
+    match std::env::var("KOF98_LAYERS").unwrap_or_default().as_str() {
+        "sprites" => lspc.fix_on = false,
+        "fix" => lspc.sprites_on = false,
+        _ => {}
+    }
     let fix_rom: &[u8] = if mvs.fix_from_bios && !mvs.bios_fix.is_empty() {
         &mvs.bios_fix
     } else {

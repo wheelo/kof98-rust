@@ -2,6 +2,52 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.25] - 2026-12-08
+
+The picture is now compared against MAME pixel by pixel, and two real rendering bugs fell out of it.
+On a static title frame the two are **99.20 % byte-identical** (they were 0.47 %).
+
+### Fixed
+- **The whole picture was 16 raster lines low.** MAME's visible area is raster lines 16..239 of a
+  264-line field (`neogeo_spr.h`: `NEOGEO_VBEND` = `$10`, `NEOGEO_VBSTART` = `$F0`), and the cartridge
+  positions everything relative to that window. We rendered from raster 0, so every layer came out 16
+  lines low — the pixel comparison found it immediately (best alignment was `dx=0 dy=16`, mean |dRGB|
+  16.5 against 144 at zero). Both layers now sample raster `line + VBEND`; the FIX layer and the sprite
+  layer each needed it, which is why the earlier "the art is fine, the text is missing" reading was
+  wrong: nothing was missing, it was 16 lines down and clipped.
+- **The palette expansion was not the DAC.** We used `(2*code + 1) * 255 / 63`, which is 4-8 levels too
+  bright on **every** channel (a zero code came out `(4,4,4)` instead of black, and the steps were
+  regular instead of irregular). It is now MAME's resistor-ladder model — `neogeo_v.cpp`
+  `create_rgb_lookups` + `emu/video/resnet.cpp` `compute_resistor_weights` over {3900, 2200, 1000, 470,
+  220} ohms, giving `0, 8, 14, 22, 30, 38, 44, 52, 65, …` for the lit ladder and a separate dark one.
+  Ported as two 32-entry tables (`DAC_NORMAL`, `DAC_DARK`).
+- `draw_sprite_line`/`draw_fix_line` used one `line` argument for both the raster lookup *and* the
+  output row; they now take both, because those stopped being the same number.
+- Two unit tests asserted the old (invented) palette behaviour — "without dark, the DAC's lowest step
+  is visible" — which is what let the offset exist; they now assert the reference values.
+
+### Added
+- `scripts/mame-frame-dump.lua` — dumps MAME's screen at chosen frames (`screen:snapshot`) with the
+  same input curve as the audio comparison.
+- `scripts/frame-compare.py` — pixel comparison of two PNGs, dependency-free (PNG decode via `zlib`),
+  reporting identical-pixel fraction, mean |dRGB|, an optional diff mask, and a shift search that
+  distinguishes "different picture" from "same picture, offset".
+- `KOF98_LAYERS=sprites|fix` — draw one layer only, the video twin of `KOF98_AUDIO_SOLO`; without it
+  "which layer is misplaced" cannot be answered from a composite frame.
+
+### Findings
+- Frame 1200 of the title screen: 71,105/71,680 pixels byte-identical. The 575 that differ are exactly
+  **rows 152-159, columns 96-207** — one FIX text band, `PRESS 1P START`, which MAME draws and we do
+  not. That is content, not geometry: rows and columns otherwise line up perfectly.
+- Later frames diverge completely (frame 2000: MAME is still on the title, we are already in the
+  opening demo). The two emulators do not advance through the cartridge's attract sequence at the same
+  rate, so frame *N* is not the same moment — the same class of residue as the audio register timing.
+  Comparing further frames needs the game's own state aligned, not just the frame number.
+
+### Known gaps
+- The `PRESS 1P START` line is not written by our run at the title screen (investigation open).
+- Frame-index alignment between the two emulators.
+
 ## [0.2.24] - 2026-12-08
 
 The LFO (PM/AM) is implemented, which was the last unmodelled chip feature. `docs/AUDIO-FIXES.md`.

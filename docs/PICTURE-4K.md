@@ -169,3 +169,40 @@ keeps a "looks right" claim checkable.
   would have drawn at 4K"; a network inventing detail changes the artwork.
 * **No CRT simulation by default.** Scanlines and phosphor masks are a taste, not an upgrade. If
   they are added later they belong behind a flag, applied *after* the linear-light upscale.
+
+## 8. Against MAME, pixel by pixel
+
+The native 320×224 composition is compared against MAME's own screen dump, which is how the two bugs
+below were found instead of argued about:
+
+```sh
+# MAME dumps the frames
+./games/mame/mame kof98 -rompath games/romsets -video none -sound none -nothrottle -skip_gameinfo \
+    -autoboot_script portable-kof98/scripts/mame-frame-dump.lua          # -> /tmp/mame_frames/f####.png
+# we render the same frames
+KOF98_SHOTS=1200 KOF98_SHOTS_DIR=/tmp/ours portable-kof98 audio .roms-local --bios .roms-local/bios \
+    --frames 1201 --input /tmp/kof_curve.txt
+./scripts/frame-compare.py /tmp/mame_frames/f1200.png /tmp/ours/f1200.png --search-shift 16
+```
+
+**Result on a static title frame: 71,105 / 71,680 pixels byte-identical (99.20 %).** Two findings got
+it there, both real:
+
+1. **The picture was 16 raster lines low.** The visible window is raster lines 16..239 of a 264-line
+   field (`NEOGEO_VBEND` = `$10`), and the cartridge positions everything relative to it. Rendering
+   from raster 0 shifted every layer down 16 lines. `render_frame` now samples raster
+   `line + VBEND` for both layers (the FIX and sprite draw calls take the output row and the raster
+   line separately, because after this they are not the same number).
+2. **The palette was not the DAC.** `(2*code + 1) * 255 / 63` is 4-8 levels too bright on every
+   channel and made code 0 `(4,4,4)`. MAME models the resistor ladder ({3900, 2200, 1000, 470, 220}
+   ohms) and scales so full scale is 255, which gives the irregular steps `0, 8, 14, 22, 30, 38, …`
+   and true black at 0. Ported as two 32-entry tables.
+
+The remaining 575 pixels are exactly **rows 152-159, columns 96-207**: one FIX text band
+(`PRESS 1P START`) that MAME draws and we do not. Everything else lines up to the byte, so this is
+content, not geometry.
+
+**Do not read this as "frame *N* == frame *N*".** The two emulators do not advance through the
+cartridge's attract sequence at the same rate (at frame 2000 MAME is still on the title while we are
+in the opening demo), so comparing later frames needs the game's own state aligned first. `KOF98_LAYERS=sprites|fix`
+isolates one layer when a difference needs attributing — the video twin of `KOF98_AUDIO_SOLO`.
