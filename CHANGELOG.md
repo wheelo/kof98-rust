@@ -2,6 +2,31 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.6] - 2026-12-07
+
+Inside the M1 music engine. `docs/AUDIO-EVENTS.md` §9 has the interpreter, the opcode statistics and
+the gating field.
+
+### Added
+- `KOF98_SND_EVENTS` also logs the **dispatched opcode** (`E OP <clock> <frame> <op>`), taken at
+  `$1C65` right after the driver fetches it. It is what showed that the engine runs and which
+  opcodes it spends its time in.
+- The `[snd]` state line now includes `$FD17`, the command value the note handlers branch on.
+
+### Findings (2,400 frames, coin + start + A)
+- **The engine is alive.** The script interpreter at `$1C4F` ticks at ~53 opcodes/s (2,106 dispatches),
+  and 12 channel scripts run to their `$FF` terminator. `$1C8A` is a 4-byte slot jump area: op 3 →
+  `$2050`, op 8 → `$2100`, op 0x0C → `$2170` (the ring writer that never runs, §8). Bytes `>= $C0`
+  carry an opcode, bytes `< $C0` are parameters for the previous one (`$1C77`).
+- **It produces almost no notes.** 52 writes to `$28` in the run, only **16 key-ons** (~0.4/s). The
+  note path itself works (`$28 = $F1`, mask `$0F`), so this is a gate, not a decode.
+- **The gate is `$FD17`.** The frequent opcodes (`$39` 1,144×, `$3B` 889×) enter `$1D6C`:
+  `LD A,($FD17)` then `CP $05` / `CP $08` / `CP $0E` and `JP $10B3` for the short cases. `$FD17` is
+  live (observed `0d`, `0e`, `01`, `02`), written at `$1944` from `$0AB6`'s return value; `$FD18` moves
+  through `$21`/`$7F`/`$33`/`$71`/`$3C`/`$11`.
+- So the remaining work is `$0AB6` → `$FD17` → the note-branch selection, not the chip, the mixer, the
+  pitch or the command link.
+
 ## [0.2.5] - 2026-12-07
 
 Where "no BGM" actually stops. `docs/AUDIO-EVENTS.md` §8 has the full map (main loop, sequencer,
