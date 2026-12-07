@@ -315,6 +315,9 @@ struct Op {
     total_level: u32,
     cached_detune: i32,
     cached_multiple: u32,
+    /// ymfm caches `PHASE_STEP_DYNAMIC` when the channel has a non-zero PM sensitivity, and then
+    /// recomputes the step on every sample from the LFO's raw PM value.
+    pm_dynamic: bool,
 }
 
 impl Default for Op {
@@ -330,6 +333,7 @@ impl Default for Op {
             total_level: 0,
             cached_detune: 0,
             cached_multiple: 1,
+            pm_dynamic: false,
         }
     }
 }
@@ -359,6 +363,11 @@ struct FmChannel {
     fnum: u16,
     /// Left/right enable from `$B4+ch`.
     pan: u8,
+    /// LFO sensitivities from `$B4+ch`: AM bits 4-5, PM bits 0-2.
+    am_sens: u8,
+    pm_sens: u8,
+    /// Per-operator LFO AM enable (`$60+op*4+ch` bit 7).
+    am_enable: [bool; 4],
     /// Key state, so `$28` edges only fire once per transition (the register is written often).
     keyed: bool,
     /// ymfm `m_feedback[2]` / `m_feedback_in`: operator-1 self-feedback history across samples.
@@ -454,6 +463,10 @@ pub struct Ym2610 {
     ssg_sampindex: u32,
     ssg_last: [i32; 3],
     fm: [FmChannel; 6],
+    /// OPN LFO state (ymfm `m_lfo_counter` / `m_lfo_am`): a 7-bit AM value at bits 8-14 and a signed
+    /// 5-bit PM value at bits 10-14, advanced by `clock_noise_and_lfo` once per FM sample.
+    lfo_counter: u32,
+    lfo_am: u32,
     /// OPN write-pair latch for the `$A0-$AF` frequency registers (ymfm
     /// `opn_registers_base::write`): slot 0 is the `$A0-$A7` group, slot 1 the `$A8-$AF` group,
     /// shared by both address banks. An upper-half write only lands here.
@@ -541,6 +554,8 @@ impl Ym2610 {
             ssg_sampindex: 0,
             ssg_last: [0; 3],
             fm: [FmChannel::default(); 6],
+            lfo_counter: 0,
+            lfo_am: 0x3f,
             fm_latch: [0; 2],
             timer_a_due: None,
             timer_b_due: None,
@@ -1082,6 +1097,8 @@ impl Ym2610 {
         }
         if let Some((ch, op)) = ops_block(0x60) {
             self.fm[ch].dr[op] = value & 0x1F;
+            // Bit 7 is the per-operator LFO AM enable (ymfm `op_lfo_am_enable`).
+            self.fm[ch].am_enable[op] = value & 0x80 != 0;
             return;
         }
         if let Some((ch, op)) = ops_block(0x70) {
@@ -1135,6 +1152,9 @@ impl Ym2610 {
             0xB4..=0xB6 => {
                 let ch = base + (reg - 0xB4);
                 self.fm[ch].pan = value & 0xC0;
+                // Bits 4-5 are the AM sensitivity, bits 0-2 the PM sensitivity (ymfm `$B4`).
+                self.fm[ch].am_sens = (value >> 4) & 3;
+                self.fm[ch].pm_sens = value & 7;
             }
             _ => {}
         }
@@ -1197,6 +1217,9 @@ impl Ym2610 {
             };
             let o = &mut self.fm[ch].ops[op];
             o.phase_step = ps;
+            // ymfm caches `PHASE_STEP_DYNAMIC` instead of a step when the channel's PM sensitivity is
+            // non-zero: the step then depends on the LFO's signed 5-bit PM value, per sample.
+            o.pm_dynamic = c.pm_sens != 0;
             o.cached_detune = detune;
             o.cached_multiple = multiple;
             o.total_level = total_level;
@@ -1206,6 +1229,99 @@ impl Ym2610 {
             o.eg_rate[2] = eff((c.sr[op] as u32) * 2);
             o.eg_rate[3] = eff((c.rr[op] as u32) * 4 + 2);
         }
+    }
+
+    /// ymfm `clock_noise_and_lfo`, OPN half: advance the LFO counter and return the signed 5-bit
+    /// raw PM value. When the LFO is off the counter is held at 0 and AM sits at `0x3f` — ymfm keeps
+    /// that even for a disabled LFO, because a channel with AM enabled then gets *that* attenuation
+    /// added (some Mega Drive music depends on it).
+    fn clock_noise_and_lfo(&mut self) -> i32 {
+        let enable = self.regs[0][0x22] & 0x08 != 0;
+        let rate = (self.regs[0][0x22] & 0x07) as usize;
+        if !enable {
+            self.lfo_counter = 0;
+            self.lfo_am = 0x3f;
+            return 0;
+        }
+        // Clock dividers derived from the published LFO rates (7-bit value).
+        const LFO_MAX_COUNT: [u32; 8] = [109, 78, 72, 68, 63, 45, 9, 6];
+        let subcount = self.lfo_counter & 0xFF;
+        self.lfo_counter = self.lfo_counter.wrapping_add(1);
+        if subcount >= LFO_MAX_COUNT[rate] {
+            // ymfm uses `0x101 - subcount` (an off-by-one the hardware shows against the datasheet).
+            self.lfo_counter = self.lfo_counter.wrapping_add(0x101 - subcount);
+        }
+        // AM is 7 bits at bit 8; the first half of the period is inverted.
+        self.lfo_am = (self.lfo_counter >> 8) & 0x3F;
+        if (self.lfo_counter >> 14) & 1 == 0 {
+            self.lfo_am ^= 0x3F;
+        }
+        // PM is 5 bits at bit 10: low 3 bits, reflected by bit 13, negated by bit 14.
+        let mut pm = ((self.lfo_counter >> 10) & 7) as i32;
+        if (self.lfo_counter >> 13) & 1 != 0 {
+            pm ^= 7;
+        }
+        if (self.lfo_counter >> 14) & 1 != 0 {
+            -pm
+        } else {
+            pm
+        }
+    }
+
+    /// ymfm `lfo_am_offset`: the AM sensitivity picks a shift of `[0, 1.4, 5.9, 11.8] dB`.
+    fn lfo_am_offset(&self, ch: usize) -> u32 {
+        let am_shift = (1u32 << (self.fm[ch].am_sens ^ 3)) - 1;
+        (self.lfo_am << 1) >> am_shift
+    }
+
+    /// ymfm `opn_lfo_pm_phase_adjustment`: a signed adjustment to the 11-bit F-number, from the top 7
+    /// bits of `block_freq`, the 3-bit PM depth and the raw PM value.
+    fn lfo_pm_adjustment(fnum_bits: u32, pm_sensitivity: u32, lfo_raw_pm: i32) -> i32 {
+        // Two 4-bit shift counts packed per entry: a cheap multiply by a 0-2 bit constant.
+        const SHIFTS: [[u8; 8]; 8] = [
+            [0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77],
+            [0x77, 0x77, 0x77, 0x77, 0x72, 0x72, 0x72, 0x72],
+            [0x77, 0x77, 0x77, 0x72, 0x72, 0x72, 0x17, 0x17],
+            [0x77, 0x77, 0x72, 0x72, 0x17, 0x17, 0x12, 0x12],
+            [0x77, 0x77, 0x72, 0x17, 0x17, 0x17, 0x12, 0x07],
+            [0x77, 0x77, 0x17, 0x12, 0x07, 0x07, 0x02, 0x01],
+            [0x77, 0x77, 0x17, 0x12, 0x07, 0x07, 0x02, 0x01],
+            [0x77, 0x77, 0x17, 0x12, 0x07, 0x07, 0x02, 0x01],
+        ];
+        let abs_pm = lfo_raw_pm.unsigned_abs();
+        let shifts = SHIFTS[pm_sensitivity as usize][(abs_pm & 7) as usize];
+        let mut adjust =
+            (fnum_bits >> (shifts & 0x0F)) as i32 + (fnum_bits >> (shifts >> 4)) as i32;
+        if pm_sensitivity > 5 {
+            adjust <<= pm_sensitivity - 5;
+        }
+        adjust >>= 2;
+        if lfo_raw_pm < 0 {
+            -adjust
+        } else {
+            adjust
+        }
+    }
+
+    /// ymfm `compute_phase_step` with a live LFO: used only for channels whose PM sensitivity is
+    /// non-zero (`pm_dynamic`), since the step then changes every sample.
+    fn compute_phase_step(&self, ch: usize, op: usize, lfo_raw_pm: i32) -> u32 {
+        let c = &self.fm[ch];
+        let block_freq = ((c.block as u32) << 11) | (c.fnum as u32 & 0x7FF);
+        let mut fnum = (block_freq & 0x7FF) << 1;
+        let pm_sensitivity = c.pm_sens as u32;
+        if pm_sensitivity != 0 {
+            fnum = fnum.wrapping_add(Self::lfo_pm_adjustment(
+                (block_freq >> 4) & 0x7F,
+                pm_sensitivity,
+                lfo_raw_pm,
+            ) as u32);
+            fnum &= 0xFFF;
+        }
+        let block = (block_freq >> 11) & 7;
+        let mut ps = (fnum << block) >> 2;
+        ps = ps.wrapping_add(c.ops[op].cached_detune as u32) & 0x1FFFF;
+        (ps.wrapping_mul(c.ops[op].cached_multiple)) >> 1
     }
 
     /// ymfm `clock_envelope`: advance one EG. `env_counter` is already `m_env_counter >> 2`.
@@ -1242,20 +1358,25 @@ impl Ym2610 {
 
     /// ymfm `envelope_attenuation`: the envelope (EG shift 0) plus total level, clamped to 0x3ff.
     /// No SSG-EG and no LFO AM on this path.
-    fn envelope_attenuation(&self, ch: usize, op: usize) -> u32 {
+    fn envelope_attenuation(&self, ch: usize, op: usize, am_offset: u32) -> u32 {
         let o = &self.fm[ch].ops[op];
-        (o.env + o.total_level).min(0x3FF)
+        let mut result = o.env;
+        // LFO AM is added only for operators that enable it (`$60` bit 7).
+        if self.fm[ch].am_enable[op] {
+            result += am_offset;
+        }
+        (result + o.total_level).min(0x3FF)
     }
 
     /// ymfm `compute_volume`: log-sine waveform + envelope attenuation, converted to a 13-bit signed
     /// volume (`attenuation_to_volume`) with the sign from bit 15 of the waveform entry.
-    fn compute_volume(&self, ch: usize, op: usize, phase: i32) -> i32 {
+    fn compute_volume(&self, ch: usize, op: usize, phase: i32, am_offset: u32) -> i32 {
         let o = &self.fm[ch].ops[op];
         if o.env > 0x380 {
             return 0;
         }
         let sin = Self::waveform_at((phase as u32) & 0x3FF);
-        let env_atten = self.envelope_attenuation(ch, op) << 2;
+        let env_atten = self.envelope_attenuation(ch, op, am_offset) << 2;
         let result = attenuation_to_volume((sin & 0x7fff) + env_atten) as i32;
         if sin & 0x8000 != 0 {
             -result
@@ -1266,6 +1387,9 @@ impl Ym2610 {
 
     /// ymfm `fm_channel::output_4op`: combine the four operators per the algorithm, `rshift` applied.
     fn fm_channel_out(&mut self, ch: usize, rshift: u32, clipmax: i32) -> i32 {
+        // The LFO AM amount is the same for every operator of the channel (ymfm computes it once in
+        // `output_2op`/`output_4op`).
+        let am_offset = self.lfo_am_offset(ch);
         let fb = self.fm[ch].feedback as u32;
         let mut opmod = 0i32;
         if fb != 0 {
@@ -1274,7 +1398,7 @@ impl Ym2610 {
         let alg = (self.fm[ch].algorithm & 7) as usize;
         let ops = ALGORITHM_OPS[alg];
         let p1 = (self.fm[ch].ops[0].phase >> 10) as i32 + opmod;
-        let op1 = self.compute_volume(ch, 0, p1);
+        let op1 = self.compute_volume(ch, 0, p1, am_offset);
         self.fm[ch].fb_in = op1;
         if self.fm[ch].pan & 0xC0 == 0 {
             return 0;
@@ -1282,14 +1406,14 @@ impl Ym2610 {
         let mut opout = [0i32; 8];
         opout[1] = op1;
         let p2 = (self.fm[ch].ops[1].phase >> 10) as i32 + (opout[(ops & 1) as usize] >> 1);
-        opout[2] = self.compute_volume(ch, 1, p2);
+        opout[2] = self.compute_volume(ch, 1, p2, am_offset);
         opout[5] = opout[1] + opout[2];
         let p3 = (self.fm[ch].ops[2].phase >> 10) as i32 + (opout[((ops >> 1) & 7) as usize] >> 1);
-        opout[3] = self.compute_volume(ch, 2, p3);
+        opout[3] = self.compute_volume(ch, 2, p3, am_offset);
         opout[6] = opout[1] + opout[3];
         opout[7] = opout[2] + opout[3];
         let p4 = (self.fm[ch].ops[3].phase >> 10) as i32 + (opout[((ops >> 4) & 7) as usize] >> 1);
-        let mut result = self.compute_volume(ch, 3, p4) >> rshift;
+        let mut result = self.compute_volume(ch, 3, p4, am_offset) >> rshift;
         let clipmin = -clipmax - 1;
         if (ops >> 7) & 1 != 0 {
             result = (result + (opout[1] >> rshift)).clamp(clipmin, clipmax);
@@ -1395,8 +1519,10 @@ impl Ym2610 {
                 self.env_counter = self.env_counter.wrapping_add(1);
             }
             // FM: clock every channel exactly as ymfm's `fm_engine_base::clock` +
-            // `fm_channel::clock` + `fm_operator::clock`: shift the operator-1 feedback history, then
-            // for each operator clock the envelope (only when the EG divider fires) and the phase.
+            // `fm_channel::clock` + `fm_operator::clock`: advance the LFO, shift the operator-1 feedback
+            // history, then for each operator clock the envelope (only when the EG divider fires) and
+            // the phase.
+            let lfo_raw_pm = self.clock_noise_and_lfo();
             for ch in 0..6 {
                 self.fm[ch].fb_hist[0] = self.fm[ch].fb_hist[1];
                 self.fm[ch].fb_hist[1] = self.fm[ch].fb_in;
@@ -1404,7 +1530,12 @@ impl Ym2610 {
                     if self.env_counter & 3 == 0 {
                         self.clock_envelope(ch, op, self.env_counter >> 2);
                     }
-                    let ps = self.fm[ch].ops[op].phase_step;
+                    let ps = if self.fm[ch].ops[op].pm_dynamic {
+                        // PM-enabled channel: the step depends on the LFO's raw PM value this sample.
+                        self.compute_phase_step(ch, op, lfo_raw_pm)
+                    } else {
+                        self.fm[ch].ops[op].phase_step
+                    };
                     self.fm[ch].ops[op].phase = self.fm[ch].ops[op].phase.wrapping_add(ps);
                 }
             }

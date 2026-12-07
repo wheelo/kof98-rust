@@ -310,7 +310,7 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
   (RMS 3,157 vs 2,472) and it grows over the run (per-3 s RMS 2,700 → 5,200 at 78 s) while ours stays
   flat at ≈2,300–2,600. Per-source solo runs say all four generators are active throughout (FM goes
   quiet at 12–15 s and 33 s; ADPCM-B is silent for long stretches), so the residue is which sounds the
-  driver asks for *and* when, plus LFO — not the synthesis.
+  driver asks for *and* when — not the synthesis, and not the LFO either (see below).
 
   The previous 0.43/0.46 figures in the entries below were measured **before** the SSG and ADPCM
   ports, so they are not comparable: the old ADPCM-B decoded one nibble per FM sample, i.e. at the wrong
@@ -324,8 +324,8 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
   ymfm's raw output **sample-for-sample: 100 % identical, max abs diff 0** (FM/ADPCM on
   `data[0]/data[1]`, SSG on `data[2]`). All four generators *at once*, with mid-run register changes and
   key-offs, also match 24,000/24,000 — one command: `./scripts/ymfm-bit-exact.py --rom .roms-local/v1.bin`.
-  The remaining difference in the full-game envelope is *not* any of the generators — it is LFO
-  (unimplemented) and the two emulators' slightly different register *timing*.
+  The remaining difference in the full-game envelope is *not* any of the generators, and not the LFO
+  (which is now modelled too): it is the two emulators' slightly different register *timing*.
 
 ## ADPCM-A and ADPCM-B: the resampling decoders
 
@@ -398,8 +398,9 @@ The port reproduced, item by item, from `ymfm_fm.ipp` / `ymfm_opn.h` / `ymfm_opn
    set (`S_SIN_TABLE` here).
 2. **`compute_volume` in the log domain:** `attenuation_to_volume((wave & 0x7fff) + (env_attenuation << 2))`,
    negated when bit 15 is set; early-out when `env > EG_QUIET (0x380)`.
-3. **Integer phase step** (`compute_phase_step`, no LFO): `(fnum << block) >> 2` + detune, clamp `0x1ffff`,
-   `* multiple >> 1`. (`s_phase_step` is OPM/OPZ only — OPN derives the step arithmetically.)
+3. **Integer phase step** (`compute_phase_step`): `(fnum << block) >> 2` + detune, clamp `0x1ffff`,
+   `* multiple >> 1`. With a non-zero PM sensitivity the step is *dynamic* — recomputed every sample from
+   the LFO's raw PM value via `opn_lfo_pm_phase_adjustment` (the two-entry 4-bit shift table).
 4. **Envelope** (`cache_operator_data` + `clock_envelope` + `envelope_attenuation`): keycode from `0xfe80`,
    detune from `s_detune_adjustment`, EG rates via `effective_rate`, the attack `(~env*inc)>>4`, and the
    `env_counter` skip so the EG clocks at 1/4 of the FM sample rate.
@@ -420,9 +421,15 @@ tone counters, the 17-bit noise LFSR (`noise_state ^= (bit0 ^ bit3) << 17; >>= 1
 with its shapes, the 32-entry `s_amplitudes` table, and the exact `resample_2_9` state machine (9 SSG
 clocks per 2 output samples, divisor 9, `MixTo1` → `(s0+s1+s2)*2/27`). All bit-exact.
 
-**Still open for full-game parity:** LFO (PM/AM) is not modelled, and register *timing* differs slightly
-between the two emulators. Every sound generator on the chip (FM, SSG, ADPCM-A, ADPCM-B) is now
-bit-exact against ymfm.
+**LFO (PM/AM) is ported too** (`clock_noise_and_lfo` + `lfo_am_offset` + `opn_lfo_pm_phase_adjustment`):
+7-bit AM at bit 8 of the counter (inverted on the first half period), signed 5-bit PM at bit 10 (reflected
+by bit 13, negated by bit 14), the `{109,78,72,68,63,45,9,6}` rate dividers with the `0x101 - subcount`
+off-by-one, `(1 << (am_sens ^ 3)) - 1` for the AM shift, and AM applied per operator only when `$60` bit 7
+is set. One trap: with the LFO **disabled** ymfm holds `m_lfo_am` at `$3f`, not 0, so an AM-enabled
+operator still gets that attenuation added.
+
+**Still open for full-game parity:** register *timing* differs slightly between the two emulators. Every
+sound generator on the chip (FM, SSG, ADPCM-A, ADPCM-B) and the LFO are now bit-exact against ymfm.
 
 ## How to reproduce any of this
 
@@ -507,6 +514,7 @@ and “ADPCM-A and ADPCM-B” above). Linking ymfm is still not an option for th
 `cargo build --offline`), so the port is the point; the harness (`scripts/ymfm_ref.cpp` +
 `examples/ym_seq.rs`) is what makes it checkable instead of asserted.
 
-What genuinely remains: **LFO (PM/AM)** is not modelled, and register *timing* (when a write lands
-relative to the sample it affects) is not identical to MAME's, so a full-game WAV envelope still
-correlates with MAME rather than matching it.
+What genuinely remains: register *timing* (when a write lands relative to the sample it affects) is not
+identical to MAME's, so a full-game WAV envelope still correlates with MAME rather than matching it. The
+LFO is now implemented too — and measured, it barely moves KOF '98 (r 0.357 → 0.342), because the game
+uses low PM/AM sensitivities.

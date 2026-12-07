@@ -2,6 +2,38 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.24] - 2026-12-08
+
+The LFO (PM/AM) is implemented, which was the last unmodelled chip feature. `docs/AUDIO-FIXES.md`.
+
+### Added
+- **LFO** (`ymfm_opn.cpp` `clock_noise_and_lfo` + `lfo_am_offset` + `ymfm_fm.ipp`
+  `opn_lfo_pm_phase_adjustment`): the 7-bit AM value at bit 8 of `m_lfo_counter` (inverted on the first
+  half of the period), the signed 5-bit PM value at bit 10 (reflected by bit 13, negated by bit 14), the
+  `{109,78,72,68,63,45,9,6}` rate dividers with ymfm's `0x101 - subcount` off-by-one, and the
+  `(1 << (am_sens ^ 3)) - 1` AM shift. PM-enable makes `compute_phase_step` dynamic, so those channels
+  recompute the step every sample from the raw PM value (a two-entry 4-bit shift table). AM is applied
+  per operator, only when `$60` bit 7 is set.
+- One subtlety worth its own note: with the LFO *disabled*, ymfm holds `m_lfo_am` at **`0x3f`**, not 0, so
+  an operator with AM enabled still gets that attenuation added. Mega Drive music depends on it; the
+  `lfo-off-am-enabled` case below is what pins it down.
+
+### Verified
+- Nimble new cases in `scripts/ymfm-bit-exact.py`, all **100 % identical, max abs diff 0**: `lfo-pm3`,
+  `lfo-am3`, `lfo-pm5-am2`, `lfo-off-am-enabled` (peak 1,044 both sides — the `0x3f` case), and
+  `lfo-fastest-pm7-am3`; plus `lfo-multi-and-rate-changes` (three channels with different PM/AM depths,
+  mixed per-operator AM enables, an extreme F-number, and mid-run LFO rate change / disable / re-enable),
+  36,000/36,000.
+
+### Findings
+- **The LFO was not the envelope-correlation gap.** On the 6,000-frame MAME curve it barely moves the
+  game: FM live samples 5,131,763 → 5,131,754, peak 22,390 → 21,919, and r 0.357 → 0.342. KOF '98 uses
+  low PM/AM sensitivities and few AM-enabled operators, so the residue against MAME is register *timing*
+  (which sound is asked for, and when), not chip features.
+
+### Known gaps
+- Register *timing* relative to MAME, and ADPCM-B's `$18` dummy-read cycle (never written by KOF '98).
+
 ## [0.2.23] - 2026-12-08
 
 ADPCM-A and ADPCM-B are now **bit-exact against ymfm** as well, and the FM frequency registers model

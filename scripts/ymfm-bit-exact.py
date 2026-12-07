@@ -113,6 +113,46 @@ def fm_multi():
     return lines + ["g 6000"]
 
 
+def fm_lfo(lfo_reg, b4, am_enabled, mid=None):
+    """One channel with LFO PM and/or AM. `b4` carries the sensitivities; `am_enabled` sets `$60` bit 7
+    on every operator. With the LFO off but AM enabled, ymfm still applies the `0x3f` AM value."""
+    lines = low(0x22, lfo_reg) + low(0x27, 0) + low(0x28, 0)
+    dr = 0x80 if am_enabled else 0x00
+    lines += fm_operators(0, [(0x30, 0x01), (0x40, 0x00), (0x50, 0x1F), (0x60, dr), (0x70, 0x00), (0x80, 0x0F)])
+    lines += low(0xA4, 0x22) + low(0xA0, 0x80) + low(0xB0, 0x38) + low(0xB4, b4)
+    lines += low(0x28, 0xF0) + ["g 8000"]
+    if mid:
+        lines += mid
+    return lines
+
+
+def fm_lfo_multi():
+    """Three channels with different PM/AM depths, mixed per-operator AM enables, an extreme F-number,
+    and mid-run LFO rate changes (including off and back on)."""
+    lines = low(0x22, 0x08 | 2) + low(0x27, 0) + low(0x28, 0)
+
+    def channel(ch, mult, tl, drs, fnum, blockhi, fb_alg, pan_am_pm):
+        out = []
+        for i, off in enumerate((0, 4, 8, 12)):
+            out += low(0x30 + off + ch, mult)
+            out += low(0x40 + off + ch, tl)
+            out += low(0x50 + off + ch, 0x1F)
+            out += low(0x60 + off + ch, drs[i])
+            out += low(0x70 + off + ch, 0)
+            out += low(0x80 + off + ch, 0x0F)
+        return out + low(0xA4 + ch, blockhi) + low(0xA0 + ch, fnum) + low(0xB0 + ch, fb_alg) + low(0xB4 + ch, pan_am_pm)
+
+    lines += channel(0, 0x01, 0x00, [0x00, 0x80, 0x00, 0x80], 0x80, 0x22, 0x07, 0xC0 | 0x30 | 7)
+    lines += channel(1, 0x02, 0x08, [0x00] * 4, 0x40, 0x1C, 0x1C, 0x80 | 0x01)
+    lines += channel(2, 0x07, 0x0C, [0x80] * 4, 0xFF, 0x3B, 0x02, 0x40 | (1 << 4))
+    lines += low(0x28, 0xF0) + low(0x28, 0xF1) + low(0x28, 0xF2)
+    lines += ["g 6000"]
+    lines += low(0x22, 0x08 | 6) + ["g 4000"]   # faster
+    lines += low(0x22, 0x00) + ["g 4000"]       # off (AM-enabled ops keep the 0x3f value)
+    lines += low(0x22, 0x08 | 0) + ["g 4000"]   # slowest
+    return lines
+
+
 def ssg_tones():
     lines = []
     lines += low(0x00, 0xA0) + low(0x01, 0x0A)   # tone A period
@@ -277,6 +317,14 @@ def main():
     ok &= run("fm-single-lo-hi", fm_single("lo-hi"))
     ok &= run("fm-single-hi-lo", fm_single("hi-lo"))
     ok &= run("fm-multi-4ch", fm_multi())
+
+    print("FM with LFO (ymfm data[0]/data[1])")
+    ok &= run("lfo-pm3", fm_lfo(0x08 | 3, 0xC0 | 0x03, False))
+    ok &= run("lfo-am3", fm_lfo(0x08 | 3, 0xC0 | 0x30, True))
+    ok &= run("lfo-pm5-am2", fm_lfo(0x08 | 5, 0xC0 | 0x25, True))
+    ok &= run("lfo-off-am-enabled", fm_lfo(0x00, 0xC0 | 0x30, True))
+    ok &= run("lfo-fastest-pm7-am3", fm_lfo(0x08 | 7, 0xC0 | 0x27, True))
+    ok &= run("lfo-multi-and-rate-changes", fm_lfo_multi())
 
     print("SSG (ymfm data[2], ours `ssg_trace`)")
     ok &= run("ssg-tones-noise-env", ssg_tones(), ssg_only=True)

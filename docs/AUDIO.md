@@ -58,7 +58,13 @@ FM 寄存器布局与 OPN 一致：`$30-$8F` 是四个算子的 DT/MULTI、TL、
 
 **仍有意的取舍**：
 
-- **LFO（PM/AM）未实现。**
+- **LFO（PM/AM）已实现**（`clock_noise_and_lfo` + `lfo_am_offset` + `opn_lfo_pm_phase_adjustment`）：
+  计数器 bit8 起 7 位 AM（前半周期取反）、bit10 起带符号 5 位 PM（bit13 反射、bit14 取负）、
+  `{109,78,72,68,63,45,9,6}` 分频（含 `0x101 - subcount` 的 off-by-one）、`(1 << (am_sens ^ 3)) - 1`
+  的 AM 移位；PM 灵敏度非 0 时必须**每样本重算**相位步进。一个坑：LFO **关闭**时 ymfm 的
+  `m_lfo_am` 保持 `$3f` 而非 0，所以开了 AM 的算子仍会被减这么一点。
+- 寄存器写入**时序**与 MAME 仍不完全一致，因此整场 WAV 包络与 MAME 是相关而非相同（LFO 实测只让
+  r 从 0.357 变到 0.342，因为 KOF '98 的 PM/AM 灵敏度设得很低）。
 - **寄存器写入的时序**与 MAME 不完全一致，所以整场游戏 WAV 包络与 MAME 是"相关"而非"相同"。
 - 输出混音电平按芯片路径（`rshift`/`clip`）实现，但级联顺序与时序仍可能与 MAME 有细微差别。
 
