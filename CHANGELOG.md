@@ -2,6 +2,26 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.22] - 2026-12-07
+
+SSG is now **bit-exact against ymfm** too. `docs/AUDIO-FIXES.md`.
+
+### Changed
+- The SSG is a faithful port of `ymfm_ssg.cpp` + `ssg_resampler::resample_2_9`: the three tone counters,
+  the 17-bit noise LFSR (`noise_state ^= (bit0 ^ bit3) << 17; >>= 1`), the envelope generator with its
+  shapes, the 32-entry `s_amplitudes` table, and the exact 2:9 resampler state machine (9 SSG clocks per
+  2 output samples, divisor 9, `MixTo1` → `(s0+s1+s2)*2/27`). The old approximation ran the SSG at the
+  FM sample rate with a linear `volume*512-4096` square.
+
+### Verified
+- `scripts/ymfm_ref.cpp` now also dumps ymfm `output.data[2]` (SSG); `examples/ym_seq.rs` with
+  `KOF98_SSG_ONLY=1` emits our `ssg_trace`. Two sequences (tone+noise+envelope; pure-noise + alternate
+  envelope) match **sample-for-sample, 100 % identical, max abs diff 0**.
+
+### Known gaps
+- LFO (PM/AM) unmodelled; ADPCM gain / register timing not bit-exact. Full-game WAV vs MAME r ≈ 0.46 is
+  those, not the FM/SSG synth.
+
 ## [0.2.21] - 2026-12-07
 
 The FM operator core is now **bit-exact against ymfm**, and a real pitch bug is fixed. `docs/AUDIO-FIXES.md`.
