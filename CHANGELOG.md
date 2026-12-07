@@ -2,6 +2,26 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.15] - 2026-12-07
+
+The command timeline: music before the match, only sound effects during it. `docs/AUDIO-EVENTS.md` §17.
+
+### Added
+- The sound-queue probes now cover the whole 128-byte ring (`$10D938-$10D9CF`) and print the enqueuing
+  routine's return address (`[queue]` / `[queue16]`).
+
+### Findings
+- **The driver re-entries are not periodic.** `$0301` is enqueued at frames 224, 402, 1153 and 1201
+  (boot, coin, start, once after start), not every 30 frames. Each one does wipe the driver state
+  (`$0FFE` ends in `JP $0000` → the `$F800..$FDDD` `LDIR`), so the song started at frame 1166 is killed
+  by the re-entry at 1201.
+- **The song is requested before the match**: `$0071` (loader index `$11`) at frames 1421/1451/1481/
+  1511/1690/1691/1709/1721 — the attract/how-to-play music, which is audible.
+- **During the match the queue carries only SFX**: `$1a1e` / `$1dae` every 30 frames from 2145 to 2385.
+  So the missing match BGM is the game not asking for it, not the audio path.
+- Next: find the stage-load routine that should enqueue a song id (the queue's vocabulary is the table
+  at `$0A9BCE`; `[10] = $007F`, effects are built as `$1Axx`/`$1Dxx`).
+
 ## [0.2.14] - 2026-12-07
 
 The sound queue holds **16-bit entries**, and the song *is* requested. `docs/AUDIO-EVENTS.md` §16.
