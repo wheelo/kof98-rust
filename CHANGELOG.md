@@ -115,9 +115,12 @@ What the remaining ~5 % is — measured, not assumed:
   tiles are different, not misplaced — a placement bug would be uniform.
 - the `ADVANCED` box is **sliding in from the left** at that moment: MAME shows `ANCED` at the edge, we
   show nothing yet (confirmed on an 8-row crop);
-- the portraits use auto-animation (the tile code's low bits follow the animation counter), so a counter
-  one tick out swaps tiles across the whole grid — which is why different pixels appear in every column
-  at a high per-pixel delta while the picture looks the same.
+- the portraits animate on the sprite auto-animation counter (the tile code's low bits follow it), and
+the two runs have different frame histories, so the counters are at different values — which would put
+different tiles in every column at a high per-pixel delta while the picture looks the same. (The
+timer itself matches MAME: `auto_animation_timer_callback` does *not* check the disabled flag, and
+neither do we — checked in the source, not from memory. Freezing the counter to test this directly was
+tried via `KOF98_POKE=3C0007:08` and did not work: the game rewrites `$3C0006` during the frame.)
 
 That puts the practical ceiling for frame-based comparison near **95 %** on an animated screen, with 83 %
 of cells already pixel-exact; 99-100 % is reachable only on static content. Anything tighter needs both
