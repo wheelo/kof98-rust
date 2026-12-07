@@ -2,6 +2,25 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.16] - 2026-12-07
+
+A 101-second run: the match itself is silent, and the post-round song does not start.
+`docs/AUDIO-EVENTS.md` §18.
+
+### Findings
+- **Timeline**: boot/coin re-entries at 224/402; song `$7F` starts at 1166 and is killed by the re-entry
+  at 1201; song `$0071` is requested eight times (1421-1721) and is the audible music; SFX every 30
+  frames from 2145; a live match from 2500 to 5000 (timer 53 → 03); at **5184** the round ends and the
+  game enqueues **`$0065`** (a song); at 5500 `inmatch` goes `1a → 01`.
+- **Audio exists only in seconds 7-24** of the 101-second WAV; from 24 s to the end the mix is exactly
+  zero, so the whole match is silent — including the SFX the queue delivers.
+- **The queue drains**: snapshots at 5180/5400/5599 all show write index == read index, so `$0065` was
+  delivered to the Z80. But the loader `start` counter stays 1 and `$FD19` ends at `$18`, so it did not
+  reach `$0AC0`.
+- **Next step, sharpened**: not "where is a song requested" but **what the driver needs after a `$03`
+  re-entry**. `$0FFE` → `JP $0000` → `$00B0` clears `$F800..$FDDD`; diffing that RAM before/after the
+  wipe will show the initialisation the model still misses.
+
 ## [0.2.15] - 2026-12-07
 
 The command timeline: music before the match, only sound effects during it. `docs/AUDIO-EVENTS.md` §17.
