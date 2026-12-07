@@ -299,21 +299,22 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
 - **FM is driven** — the old "programmed only 149 times (`$0E20`)" is superseded: a run now shows
   ~8,700 FM register writes and ~770 FM key-ons, because the banked song pointers decode correctly.
 - **MAME audio comparison (envelope level).** With the local MAME 0.289 (`games/mame`, `games/romsets`)
-  and the same input curve (`scripts/mame-audio-compare.lua`), both emulators match on the things that
-  matter for "is the match silent": MAME also plays audio continuously from ~4 s, and both enter the
-  match at ~frame 2040 (`$10A786` = `$18`; not sensitive to button-hold length). The envelopes correlate
-  at **r ≈ 0.43 at zero lag** (`scripts/audio-envelope-compare.py`), i.e. the loud/quiet shape roughly
-  lines up but is not tight; our mix is quieter in the first ~60 s (≈1,000–1,600 vs MAME's ≈2,500–3,000)
-  and louder around 66–87 s.
-- **FM and SSG are now bit-exact against `ymfm`.** The reference harness (`scripts/ymfm_ref.cpp` +
-  `examples/ym_seq.rs`) feeds the same register sequence to MAME's vendored `ymfm` and to this crate's
-  `Ym2610`. After porting the operator core and the SSG engine + 2:9 resampler (below), a single keyed
-  channel, a multi-channel FM sequence (alg 0/2/4/7, feedback), and two SSG sequences (tone + noise +
-  envelope) all reproduce ymfm's raw output **sample-for-sample: 100 % identical, max abs diff 0** (FM
-  compared on `data[0]/data[1]`, SSG on `data[2]`). The remaining difference in the full-game envelope
-  (r ≈ 0.46 vs MAME) is *not* the FM/SSG synth — it is ADPCM gain, LFO (unimplemented), and the two
-  emulators' slightly different register *timing*.
+  and the same input curve (`scripts/mame-audio-compare.lua` / `/tmp` input script: coin@1150,
+  start@1200, A every 30 frames, right every 180; 6,000 frames ≈ 101 s), both emulators match on the
+  things that matter for "is the match silent": MAME also plays audio continuously from ~4 s, and both
+  enter the match at ~frame 2040 (`$10A786` = `$18`; not sensitive to button-hold length).
 
+  Freshly measured after the ADPCM and SSG ports: **r = 0.357 at zero lag**
+  (`scripts/audio-envelope-compare.py`). Both sides peak at the same place (MAME 23,778, ours 22,390 of
+  32,767) and **neither clips**, so this is not a level/gain error — MAME's *density* is higher
+  (RMS 3,157 vs 2,472) and it grows over the run (per-3 s RMS 2,700 → 5,200 at 78 s) while ours stays
+  flat at ≈2,300–2,600. Per-source solo runs say all four generators are active throughout (FM goes
+  quiet at 12–15 s and 33 s; ADPCM-B is silent for long stretches), so the residue is which sounds the
+  driver asks for *and* when, plus LFO — not the synthesis.
+
+  The previous 0.43/0.46 figures in the entries below were measured **before** the SSG and ADPCM
+  ports, so they are not comparable: the old ADPCM-B decoded one nibble per FM sample, i.e. at the wrong
+  rate. r is an envelope-shape statistic, not a fidelity gate; the gate is the bit-exact harness below.
 - **FM, SSG, ADPCM-A and ADPCM-B are now bit-exact against `ymfm`.** The reference harness
   (`scripts/ymfm_ref.cpp` + `examples/ym_seq.rs`) feeds the same register sequence to MAME's vendored
   `ymfm` and to this crate's `Ym2610`. After porting the operator core, the SSG engine + 2:9 resampler,
@@ -322,9 +323,9 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
   short segments) and ADPCM-B (four `delta-n` rates, looping, pan, level 0, reset, restart) all reproduce
   ymfm's raw output **sample-for-sample: 100 % identical, max abs diff 0** (FM/ADPCM on
   `data[0]/data[1]`, SSG on `data[2]`). All four generators *at once*, with mid-run register changes and
-  key-offs, also match 24,000/24,000. The remaining difference in the full-game envelope (r ≈ 0.46 vs
-  MAME) is *not* any of the generators — it is LFO (unimplemented) and the two emulators' slightly
-  different register *timing*.
+  key-offs, also match 24,000/24,000 — one command: `./scripts/ymfm-bit-exact.py --rom .roms-local/v1.bin`.
+  The remaining difference in the full-game envelope is *not* any of the generators — it is LFO
+  (unimplemented) and the two emulators' slightly different register *timing*.
 
 ## ADPCM-A and ADPCM-B: the resampling decoders
 

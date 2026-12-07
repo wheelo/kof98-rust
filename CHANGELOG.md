@@ -50,6 +50,16 @@ the OPN's write-pair latch. That closes every sound generator on the chip. `docs
   ADPCM-B 9,084); ADPCM-B's live-sample count rises from ~0.5 M to ~1.9 M, which is the correct
   resampling rate rather than one nibble per sample.
 
+### Findings (a fresh MAME 0.289 envelope comparison)
+- Same input curve as `scripts/mame-audio-compare.lua` (coin@1150, start@1200, A every 30, right every
+  180; 6,000 frames ≈ 101 s). Envelope correlation is now **r = 0.357 at zero lag** — the earlier
+  0.43/0.46 predates the SSG and ADPCM ports and is not comparable (the old ADPCM-B decoded one nibble
+  per FM sample, i.e. at the wrong rate).
+- It is not a gain error: both sides peak at the same place (23,778 vs 22,390 of 32,767) and neither
+  clips. MAME is *denser* (RMS 3,157 vs 2,472) and grows over the run (per-3 s RMS 2,700 → 5,200 at
+  78 s) while ours stays flat at ≈2,300–2,600. Solo runs show all four generators active throughout, so
+  the residue is which sounds the driver asks for and when — plus LFO (unimplemented) — not the synth.
+
 ### Known gaps
 - LFO (PM/AM) is still not modelled, and the two emulators' register *timing* differs slightly, so the
   full-game envelope is not identical to MAME even though every generator now matches ymfm sample for
