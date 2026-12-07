@@ -39,14 +39,27 @@ On a static title frame the two are **99.20 % byte-identical** (they were 0.47 %
 - Frame 1200 of the title screen: 71,105/71,680 pixels byte-identical. The 575 that differ are exactly
   **rows 152-159, columns 96-207** — one FIX text band, `PRESS 1P START`, which MAME draws and we do
   not. That is content, not geometry: rows and columns otherwise line up perfectly.
+- **Why that line is missing, traced with `KOF98_FIX_DUMP=1`.** The band is FIX row 21. In our run row
+  21 holds `320 320 320 320 349 34e 353 345 352 354 …` at frames 900-1100 — tile = `$300 + ASCII`, so
+  that is `"    INSERT …"` — and from frame ~1150 it is blank (`f20`, the fill tile). Our coin@1150 /
+  start@1200 therefore *took effect*: the prompt was cleared and the cartridge moved on. MAME is still
+  showing `PRESS 1P START` with a credit inserted at frame 2000, so its start press did not register.
+  The missing text is a consequence of the two runs diverging on input/attract state, not a renderer
+  bug. (The ©/SNK rows decode cleanly as `$300 + ASCII`, which is a useful cross-check that the FIX
+  layer and its ROM are right.)
 - Later frames diverge completely (frame 2000: MAME is still on the title, we are already in the
   opening demo). The two emulators do not advance through the cartridge's attract sequence at the same
   rate, so frame *N* is not the same moment — the same class of residue as the audio register timing.
   Comparing further frames needs the game's own state aligned, not just the frame number.
 
+### Added (diagnostics)
+- `KOF98_FIX_DUMP=1` prints the FIX tile map (one line per non-empty row) plus which S-ROM it reads, so
+  "the text is missing" can be split into "the game never wrote the cell" vs "we read the wrong glyph
+  ROM" without guessing.
+
 ### Known gaps
-- The `PRESS 1P START` line is not written by our run at the title screen (investigation open).
-- Frame-index alignment between the two emulators.
+- Frame-index alignment between the two emulators: nothing beyond the title screen can be compared
+  until both runs are at the same *game* state.
 
 ## [0.2.24] - 2026-12-08
 

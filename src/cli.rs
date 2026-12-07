@@ -1640,6 +1640,30 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             }
         }
     }
+    // `KOF98_FIX_DUMP=1`: print the FIX tile map (one line per non-empty row) and which S-ROM the
+    // layer is reading. "The text is missing" is either "the game never wrote it" (tile code 0) or
+    // "we are reading the wrong glyph ROM" (a code that does not exist there renders blank); the
+    // codes tell those apart.
+    if std::env::var_os("KOF98_FIX_DUMP").is_some() {
+        println!(
+            "fix layer: source={} rows={} cart_srom={} bytes bios_srom={} bytes",
+            if mvs.fix_from_bios { "bios" } else { "cart" },
+            crate::SCREEN_H / 8,
+            set.fix.len(),
+            mvs.bios_fix.len()
+        );
+        for row in 0..(crate::SCREEN_H as usize / 8) {
+            let codes: Vec<u16> = (0..(crate::SCREEN_W as usize / 8))
+                .map(|col| {
+                    mvs.vram[crate::bus::VRAM_FIX as usize + col * 32 + row] & 0x0FFF
+                })
+                .collect();
+            if codes.iter().any(|&c| c != 0) {
+                let s: Vec<String> = codes.iter().map(|c| format!("{c:03x}")).collect();
+                println!("  fix row {row:02}: {}", s.join(" "));
+            }
+        }
+    }
     println!(
         "audio: {frames} frames -> {} samples @ {} Hz stereo, peak {peak}, rms {rms:.1}, {non_zero} non-zero",
         pcm.len() / 2,
