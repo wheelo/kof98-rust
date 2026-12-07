@@ -2,6 +2,28 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.19] - 2026-12-07
+
+A real MAME audio comparison, and the "still open" list brought up to date. `docs/AUDIO-FIXES.md`.
+
+### Added
+- `scripts/mame-audio-compare.lua` — injects the same input curve into the local MAME 0.289 and records
+  its mixer (`-wavwrite`), logging the in-match byte `$10A786` for alignment.
+- `scripts/audio-envelope-compare.py` — 0.1 s RMS envelopes, best-lag search and a per-3 s side-by-side
+  (no numpy/audioop needed on Python 3.13+).
+
+### Findings (MAME 0.289 vs this emulator, same input)
+- Both play audio continuously from a few seconds in (no silent match), and both enter the match at
+  ~frame 2040 (`$10A786` = `$18`), independent of button-hold length — so the match-silence was ours, and
+  it is fixed.
+- The envelopes correlate at **r ≈ 0.43 at zero lag**: same loud/quiet shape, but our mix is quieter in
+  the first ~60 s (~1,000–1,600 vs MAME's ~2,500–3,000) and louder around 66–87 s. The remaining gap is
+  the synth (FM is not ymfm bit-exact), not the data.
+
+### Docs
+- `docs/AUDIO-FIXES.md` "What is still open": the BGM now plays and FM is driven (both were listed as
+  open); the FM/ymfm bit-exactness and the FM-level difference are the honest remainder.
+
 ## [0.2.18] - 2026-12-07
 
 Diagnostic accuracy: the command-path labels were swapped, and ADPCM-B is confirmed dead code in KOF '98. `docs/AUDIO-EVENTS.md` §20.
