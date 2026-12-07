@@ -2,6 +2,26 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.14] - 2026-12-07
+
+The sound queue holds **16-bit entries**, and the song *is* requested. `docs/AUDIO-EVENTS.md` §16.
+
+### Added
+- `KOF98_CMD_TRACE` also logs the sound queue: `[queue]` for the index writes and `[queue16]` for the
+  16-bit entries at `$10D940`.
+
+### Findings (correcting §13)
+- **The queue is a ring of words, not bytes.** Write index `$10D938`, read index `$10D939`, entries at
+  `$10D940`. The writer stores a word and advances the index by 2; the drain `$7A46` sends it a byte at
+  a time and **drops `$00` and `$01`**, so on the wire a word looks like one or two bytes.
+- A work-RAM dump at frame 2,399 shows the entries `$0003 $0101 $0101 $0007 $0020 $0022 **$007F**
+  $0301 …`. So the game **does** ask for the song (`$7F` → the loader, which starts it five times),
+  alongside `$0003` — a driver **re-entry**.
+- The re-entry is what kills the music: the M1's reset path runs `LD BC,$05DD / LDIR` over its own
+  state, zeroing `$FD0A` (“a song is playing”). The song starts, then the next `$03` wipes it.
+- Next question, sharply: why the 68k re-enters the driver every ~30 frames. It reads the reply
+  about `860,000` times in a run, so the handshake is the place to look.
+
 ## [0.2.13] - 2026-12-07
 
 **The FM envelope is now ymfm's exponential EG, ported from MAME's vendored source.**
