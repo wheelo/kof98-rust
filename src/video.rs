@@ -869,6 +869,73 @@ mod tests {
     }
 
     #[test]
+    fn the_sticky_and_zoom_sprite_path_matches_the_hardware_rule() {
+        // Every other sprite test uses `zoom_y = 0xFF` (no zoom) and no zoom ROM, so the vertical-zoom
+        // path — the `000-lo.lo` lookup, the sticky form's mirroring about its middle, and the invert
+        // toggling — had no coverage at all. This transcribes MAME `neogeo_spr.cpp` `draw_sprites`
+        // literally and compares it against `sprite_spans` for every scanline of a sticky sprite.
+        const ZOOM_Y: u8 = 3;
+        const ROWS: i32 = 0x30; // >= 0x20: the sticky form
+        let mut zoom_rom = vec![0u8; 0x10000];
+        for zy in 0..0x100usize {
+            for line in 0..0x100usize {
+                // entry -> sprite_y = line & 0x0f, tile = line >> 4
+                zoom_rom[(zy << 8) | line] = line as u8;
+            }
+        }
+
+        let mut vram = vec![0u16; VRAM_WORDS];
+        let n = 1usize;
+        // y = 0, sticky rows, zoom_y from the control word, zoom_x = 0x0F (1:1 horizontally).
+        vram[0x8200 | n] = ((0x200u16) << 7) | (ROWS as u16);
+        vram[0x8000 | n] = 0x0F00 | ZOOM_Y as u16;
+        vram[0x8400 | n] = 0x0800; // x = 16
+                                   // Tile list: entry k holds the code word k, so `span.code` == the reference's `tile`.
+        for k in 0..0x20usize {
+            vram[(n << 6) | (k * 2)] = k as u16;
+            vram[(n << 6) | (k * 2 + 1)] = 0x0000; // attr: no flips, no auto-animation
+        }
+
+        let mut lspc = Lspc::new();
+        lspc.set_zoom_rom(&zoom_rom);
+
+        let mut checked = 0;
+        for scanline in 0..0x200i32 {
+            // Reference, transcribed from MAME.
+            let sprite_line = (scanline - 0) & 0x1FF;
+            let mut invert = sprite_line & 0x100 != 0;
+            let mut zoom_line = (sprite_line & 0xFF) as i32;
+            if invert {
+                zoom_line ^= 0xFF;
+            }
+            let period = ((ZOOM_Y as i32 + 1) << 1).max(1);
+            let mut zl = zoom_line % period;
+            if zl > ZOOM_Y as i32 {
+                zl = period - 1 - zl;
+                invert = !invert;
+            }
+            let entry = zoom_rom[((ZOOM_Y as usize) << 8) | (zl as usize)];
+            let mut ref_y = (entry & 0x0F) as u32;
+            let mut ref_tile = (entry >> 4) as u32;
+            if invert {
+                ref_y ^= 0x0F;
+                ref_tile ^= 0x1F;
+            }
+
+            let spans = lspc.sprite_spans(&vram, scanline as u16);
+            assert_eq!(
+                spans.len(),
+                1,
+                "one sticky sprite covers every line ({scanline})"
+            );
+            assert_eq!(spans[0].y, ref_y, "sprite_y at scanline {scanline}");
+            assert_eq!(spans[0].code, ref_tile, "tile at scanline {scanline}");
+            checked += 1;
+        }
+        assert_eq!(checked, 0x200);
+    }
+
+    #[test]
     fn a_palette_write_affects_only_the_lines_after_it() {
         let mut lspc = Lspc::new();
         let mut vram = vec![0u16; 0x10000];

@@ -1654,14 +1654,51 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         );
         for row in 0..(crate::SCREEN_H as usize / 8) {
             let codes: Vec<u16> = (0..(crate::SCREEN_W as usize / 8))
-                .map(|col| {
-                    mvs.vram[crate::bus::VRAM_FIX as usize + col * 32 + row] & 0x0FFF
-                })
+                .map(|col| mvs.vram[crate::bus::VRAM_FIX as usize + col * 32 + row] & 0x0FFF)
                 .collect();
             if codes.iter().any(|&c| c != 0) {
                 let s: Vec<String> = codes.iter().map(|c| format!("{c:03x}")).collect();
                 println!("  fix row {row:02}: {}", s.join(" "));
             }
+        }
+    }
+    // `KOF98_SPRITE_DUMP=1`: summarise the sprite list — how many entries are active, and which use
+    // vertical zoom or the sticky form. "Is the zoom path even exercised here" is otherwise a guess,
+    // and zoom is the one sprite path with no test coverage.
+    if std::env::var_os("KOF98_SPRITE_DUMP").is_some() {
+        use crate::bus::VRAM_WORDS;
+        let get = |i: usize| -> u16 { mvs.vram.get(i).copied().unwrap_or(0) };
+        let mut active = 0usize;
+        let mut zoomed = Vec::new();
+        let mut sticky = 0usize;
+        for n in 0..381usize {
+            let y_control = get(0x8200 | n);
+            if y_control & 0x0040 != 0 {
+                continue; // continuation
+            }
+            let rows = y_control & 0x3F;
+            if rows == 0 {
+                continue;
+            }
+            active += 1;
+            let zoom_y = (get(0x8000 | n) & 0xFF) as u8;
+            if rows >= 0x20 {
+                sticky += 1;
+            }
+            if zoom_y != 0xFF {
+                zoomed.push(format!(
+                    ">{n}:y={} rows={rows:02x} zoom_y={zoom_y:02x}",
+                    0x200 - (y_control >> 7)
+                ));
+            }
+        }
+        println!(
+            "sprites: {active} active, {sticky} sticky, {} with vertical zoom (vram {} words)",
+            zoomed.len(),
+            VRAM_WORDS
+        );
+        if !zoomed.is_empty() {
+            println!("  zoomed: {}", zoomed.join(" "));
         }
     }
     println!(
