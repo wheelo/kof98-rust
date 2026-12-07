@@ -25,8 +25,18 @@ local LIMIT = 6200
 -- only way to compare *in-play* frames pixel by pixel.
 local NO_INPUT = os.getenv("KOF98_NOINPUT") ~= nil
 local FRAMES = {}
-for f = 2900, LIMIT, 20 do
-    FRAMES[#FRAMES + 1] = f
+local explicit = os.getenv("KOF98_FRAMES")
+if explicit then
+    -- `KOF98_FRAMES=3536,3537,...`: exact frame list. Needed when the *animation phase* matters, e.g.
+    -- the character-select portraits animate on a 3-bit counter, so only consecutive frames sweep all
+    -- the phases.
+    for f in explicit:gmatch("%d+") do
+        FRAMES[#FRAMES + 1] = tonumber(f)
+    end
+else
+    for f = 2900, LIMIT, 20 do
+        FRAMES[#FRAMES + 1] = f
+    end
 end
 
 local machine = manager.machine

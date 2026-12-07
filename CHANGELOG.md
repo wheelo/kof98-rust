@@ -106,16 +106,22 @@ the `BATTLE IN` left panel, with every remaining difference traced to content.
 
 ### Findings (best phase-matched pair, and what the residual actually is)
 `frame-align.py` over the no-input dumps picks MAME f3540 ↔ ours f3900 — both `TIME 30` of the
-character-select screen — at **89.91 % identical**. The neighbouring our-frames score 4-26 %, so f3900
-is the right instant and the ~10 % left is *animated content at a different tick*, not geometry:
+character-select screen — at **89.91 % identical**. Sweeping all 17 consecutive MAME frames around it
+(`KOF98_FRAMES=3536,…`) finds MAME f3537 at **94.7 %**, which is the real best pair; the neighbouring
+our-frames score 4-26 %, so f3900 is the right instant.
+What the remaining ~5 % is — measured, not assumed:
+- **Local-offset histogram.** Scoring every 8×8 cell's best (dx, dy) over that pair: 926/1120 cells are
+  exactly (0,0), 113 prefer dy=+1 and 55 prefer dy=-1. Offsets scattered in *both* directions mean the
+  tiles are different, not misplaced — a placement bug would be uniform.
 - the `ADVANCED` box is **sliding in from the left** at that moment: MAME shows `ANCED` at the edge, we
   show nothing yet (confirmed on an 8-row crop);
 - the portraits use auto-animation (the tile code's low bits follow the animation counter), so a counter
-  that differs by one tick changes tiles across the whole grid — which is exactly why the differing
-  pixels spread over all 320 columns at a high per-pixel delta while the picture looks the same.
+  one tick out swaps tiles across the whole grid — which is why different pixels appear in every column
+  at a high per-pixel delta while the picture looks the same.
 
-That puts the practical ceiling for frame-based comparison at ~90 % on an animated screen; 99-100 % is
-reachable only on static content. Anything tighter needs both emulators frozen in a shared forced state.
+That puts the practical ceiling for frame-based comparison near **95 %** on an animated screen, with 83 %
+of cells already pixel-exact; 99-100 % is reachable only on static content. Anything tighter needs both
+emulators frozen in a shared forced state.
 
 ## [0.2.24] - 2026-12-08
 

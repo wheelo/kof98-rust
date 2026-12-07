@@ -223,11 +223,13 @@ exactly what the game asks it to.
 cartridge's attract and selection sequence at the same rate (at frame 2000 MAME is still on the title
 while we are in the opening demo), and the opponent/stage draw is not reproducible between them.
 `KOF98_NOINPUT=1` removes the input side of that (both play the same scripted attract demo), and on the
-character-select screen the two then agree on everything except the *phase*: MAME `TIME 18` with the
-`ADVANCED` box, ours `TIME 30` without it. Shifting by the measured ~60-frame boot offset does not fix
-it (ours f4240 vs MAME f4300 = 5.64 %), because the indices drift non-linearly and by frame 4500 the
-runs are on different screens. An in-play comparison therefore needs a **shared, forced game state**
-(a poke both emulators apply), not a frame offset.
+character-select screen the two then agree on everything except the *phase*. Sweeping all 17 consecutive
+MAME frames around the best match (`KOF98_FRAMES=…`) gives **94.7 %** at the best pair, with 926 of 1120
+8×8 cells exactly aligned and the rest preferring ±1 in *both* directions — offsets scattered both ways
+mean the tiles differ (animation frame), not that anything is misplaced. Shifting by the measured
+~60-frame boot offset does not help either (5.64 %), because the indices drift non-linearly and by frame
+4500 the runs are on different screens. An in-play comparison therefore needs a **shared, forced game
+state** (a poke both emulators apply), not a frame offset.
 
 `KOF98_LAYERS=sprites|fix` isolates one layer when a difference needs attributing — the video twin of
 `KOF98_AUDIO_SOLO` — and `KOF98_FIX_DUMP=1` prints the FIX tile map (codes decode as `$300 + ASCII`
