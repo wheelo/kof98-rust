@@ -2,6 +2,21 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.18] - 2026-12-07
+
+Diagnostic accuracy: the command-path labels were swapped, and ADPCM-B is confirmed dead code in KOF '98. `docs/AUDIO-EVENTS.md` §20.
+
+### Fixed
+- The `audio` summary printed `act5@$06CD` and `act4@$0AC0`, which is **backwards**: `$06CD` is action
+  4 (the ADPCM-B segment start) and `$0AC0` is action 5 (the song loader). The label is now
+  `act4(adpcm-b)@$06CD` / `act5(loader)@$0AC0`.
+
+### Findings
+- KOF '98's `$3038` action table only holds actions 0/2/5 (no 1/3/4), so action 4 — the ADPCM-B
+  streaming-segment path (`$06CD` → `$0700`, fills `$FA1D`) — is unreachable. `$FA1D` staying 0 is
+  correct behaviour, not a missing feature: the BGM is FM, drums are ADPCM-A, and the single ADPCM-B
+  channel is unused by this cartridge.
+
 ## [0.2.17] - 2026-12-07
 
 The match is no longer silent: the ROM bank select was reading a moved-out Z80. `docs/AUDIO-EVENTS.md` §19.
