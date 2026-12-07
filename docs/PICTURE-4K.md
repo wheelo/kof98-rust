@@ -199,10 +199,30 @@ it there, both real:
    and true black at 0. Ported as two 32-entry tables.
 
 The remaining 575 pixels are exactly **rows 152-159, columns 96-207**: one FIX text band
-(`PRESS 1P START`) that MAME draws and we do not. Everything else lines up to the byte, so this is
-content, not geometry.
+(`PRESS 1P START`), and it turned out to be a bug in *this comparison harness*, not the emulator —
+the script looked for `1 Player Start` in `:edge:joy:JOY1` when START lives on its own port
+(`:edge:joy:START`), and `table.insert(t, nil)` fails silently, so MAME never got the start press.
+
+**Align on game state, not on frame number.** `$10A786` is the in-match marker and both runs walk the
+same sequence (`00 -> 18 -> 1a`), with ours about 60 frames earlier. On the `BATTLE IN …` screen, region
+by region:
+
+| region | identical |
+|---|---|
+| left team panel (x 0-96) | **21,504 / 21,504 = 100.00 %** |
+| middle (text + stage inset) | 18,498 / 28,672 = 64.52 % |
+| right team panel (x 224-320) | 7,649 / 21,504 = 35.57 % |
+| whole frame | 47,651 / 71,680 = 66.48 % |
+
+The left panel is **byte-for-byte identical**: three character portraits, their frames, the surrounding
+art. The differences are *content* — the two runs drew different opponents and stages (MAME `KOREA`,
+ours `MID.EAST`), which changes the right-hand portraits and the stage inset. The renderer reproduces
+exactly what the game asks it to.
 
 **Do not read this as "frame *N* == frame *N*".** The two emulators do not advance through the
-cartridge's attract sequence at the same rate (at frame 2000 MAME is still on the title while we are
-in the opening demo), so comparing later frames needs the game's own state aligned first. `KOF98_LAYERS=sprites|fix`
-isolates one layer when a difference needs attributing — the video twin of `KOF98_AUDIO_SOLO`.
+cartridge's attract and selection sequence at the same rate (at frame 2000 MAME is still on the title
+while we are in the opening demo), and the opponent/stage draw is not reproducible between them. An
+in-match comparison therefore needs the game's *selection* controlled, not just the input script.
+`KOF98_LAYERS=sprites|fix` isolates one layer when a difference needs attributing — the video twin of
+`KOF98_AUDIO_SOLO` — and `KOF98_FIX_DUMP=1` prints the FIX tile map (codes decode as `$300 + ASCII`
+for the cartridge's text).

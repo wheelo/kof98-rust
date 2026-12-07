@@ -36,30 +36,42 @@ On a static title frame the two are **99.20 % byte-identical** (they were 0.47 %
   "which layer is misplaced" cannot be answered from a composite frame.
 
 ### Findings
-- Frame 1200 of the title screen: 71,105/71,680 pixels byte-identical. The 575 that differ are exactly
-  **rows 152-159, columns 96-207** — one FIX text band, `PRESS 1P START`, which MAME draws and we do
-  not. That is content, not geometry: rows and columns otherwise line up perfectly.
-- **Why that line is missing, traced with `KOF98_FIX_DUMP=1`.** The band is FIX row 21. In our run row
-  21 holds `320 320 320 320 349 34e 353 345 352 354 …` at frames 900-1100 — tile = `$300 + ASCII`, so
-  that is `"    INSERT …"` — and from frame ~1150 it is blank (`f20`, the fill tile). Our coin@1150 /
-  start@1200 therefore *took effect*: the prompt was cleared and the cartridge moved on. MAME is still
-  showing `PRESS 1P START` with a credit inserted at frame 2000, so its start press did not register.
-  The missing text is a consequence of the two runs diverging on input/attract state, not a renderer
-  bug. (The ©/SNK rows decode cleanly as `$300 + ASCII`, which is a useful cross-check that the FIX
-  layer and its ROM are right.)
-- Later frames diverge completely (frame 2000: MAME is still on the title, we are already in the
-  opening demo). The two emulators do not advance through the cartridge's attract sequence at the same
-  rate, so frame *N* is not the same moment — the same class of residue as the audio register timing.
-  Comparing further frames needs the game's own state aligned, not just the frame number.
+- Frame 1200 of the title screen: 71,105/71,680 pixels byte-identical (99.20 %). The 575 that differ are
+  exactly **rows 152-159, columns 96-207** — one FIX text band, `PRESS 1P START`, which MAME draws and
+  we do not. That is content, not geometry: rows and columns otherwise line up perfectly.
+- **The `PRESS 1P START` line: traced, and it is a harness bug, not the emulator.** The band is FIX row
+  21. In our run row 21 holds `320 320 320 320 349 34e 353 345 352 354 …` at frames 900-1100 — tile =
+  `$300 + ASCII`, i.e. `"    INSERT …"` — and from frame ~1150 it is blank. Our coin@1150 / start@1200
+  took effect and the cartridge moved on. **MAME never received the start press at all**: the
+  frame-dump script looked for `1 Player Start` in `:edge:joy:JOY1`, but START lives on its own port,
+  `:edge:joy:START`, and `table.insert(t, nil)` is a silent no-op — so a whole MAME run went by with no
+  start. Fixed, plus `assert`s on every field so a wrong name fails loudly instead of silently. (The
+  audio script already used the right port, so the envelope numbers are not affected.)
+- **The ©/SNK rows decode cleanly as `$300 + ASCII`**, a useful cross-check that the FIX layer and its
+  glyph ROM are right.
 
-### Added (diagnostics)
-- `KOF98_FIX_DUMP=1` prints the FIX tile map (one line per non-empty row) plus which S-ROM it reads, so
-  "the text is missing" can be split into "the game never wrote the cell" vs "we read the wrong glyph
-  ROM" without guessing.
+### Findings (aligned on game state, not frame number)
+Frame *N* is not the same moment in the two emulators, so the comparison is now aligned on `$10A786`,
+the in-match marker. Both runs walk the identical sequence `00 -> 18 -> 1a`; ours is ~60 frames earlier
+(`18` at 2040 vs 2100), which is why same-numbered frames diverge.
+
+On the **“BATTLE IN …”** screen (ours f1800 vs MAME f1800), region by region:
+
+| region | identical |
+|---|---|
+| left team panel (x 0-96) | **21,504 / 21,504 = 100.00 %** |
+| middle (text + stage inset) | 18,498 / 28,672 = 64.52 % |
+| right team panel (x 224-320) | 7,649 / 21,504 = 35.57 % |
+| whole frame | 47,651 / 71,680 = 66.48 % |
+
+The left panel is **byte-for-byte identical** — every pixel of three character portraits, their frames
+and the surrounding art. The differences are entirely *content*: the two runs were given different
+opponents and stages (MAME `KOREA`, ours `MID.EAST`), so the right-hand team portraits and the stage
+inset differ. The renderer reproduces whatever the game asks for, exactly.
 
 ### Known gaps
-- Frame-index alignment between the two emulators: nothing beyond the title screen can be compared
-  until both runs are at the same *game* state.
+- The opponent/stage choice is not reproducible between the two emulators (RNG seeded by timing), so an
+  in-match pixel comparison needs the game's selection controlled, not just the frame number.
 
 ## [0.2.24] - 2026-12-08
 
