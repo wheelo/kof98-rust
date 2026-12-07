@@ -105,7 +105,7 @@ review before it is enabled. It is off by default and changes nothing in the ref
 | Piece | State | Notes |
 |---|---|---|
 | ROM set loading + CRC-32 report | **works** | MAME `kof98` layout and the Arcade Archives repack (`p1.bin`, …) |
-| 68000 interpreter | **works, subset** | arithmetic/logic/MOVE/shift/branch/JSR/RTS/MOVEM/LEA/PEA/TRAP/STOP; unimplemented opcodes are *reported*, never guessed |
+| 68000 interpreter | **works; no gap seen in long play** | arithmetic/logic/MOVE/shift/branch/JSR/RTS/MOVEM/LEA/PEA/TRAP/STOP; unimplemented opcodes are *reported*, never guessed. A 20,000-frame scripted session (coin, start, ~5.6 min of play with periodic inputs) finished with **no unimplemented opcode and no unmapped access**, Z80 `last_error` none, all four sound generators live |
 | MVS memory map, banking, palette, VRAM | **works** | P1/P2 windows, work RAM, palette RAM, LSPC registers |
 | LSPC FIX layer | **works** | 8×8 4bpp tiles, palette banks |
 | LSPC sprites | **works, hardware-checked** | 16×16 tiles, 4×4 rectangles, flips, zoom. The C-ROM byte order (right half first, planes at `p[3],p[1],p[2],p[0]`) was taken from a working C implementation of the same chip and cross-checked pixel by pixel: **1,048,576 pixels over 4,096 tiles of the real sprite ROM, two independent decoders, zero disagreements** |
