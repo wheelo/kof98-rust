@@ -2,6 +2,30 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.8] - 2026-12-07
+
+Correcting §8/§10's "nothing ever loads a song": it does. `docs/AUDIO-EVENTS.md` §11 has the command
+protocol and the measurements.
+
+### Added
+- `audio` now prints the song loader's exits (`no_entry` / `busy` / `start` / `stop_all`) plus
+  `$FD0A`/`$FD0B`/`$FD12`/`$FD19`, and `KOF98_SND_EVENTS` echoes the first 200 opcode fetches with the
+  address they came from (`[op] <op> from $addr`).
+
+### Findings (2,400 frames, coin + start + A)
+- **The command protocol is `$3038` (ROM) → action**: `$0175` maps a command to one of five actions
+  (`1` → `$0D6B` opcode table, `2` → `$01A4`, `3` → `$01D3`, `4` → `$06CD` ADPCM-B segment,
+  `5` → `$0AC0` **song loader**). Entries: `$20..$4B`/`$50..$56` → 2, and **`$65`, `$70..$73`, `$7A`,
+  `$7F` → 5**. So `$7F` really is "play song": base `$60`, pointer table `$331E`, entry `$335C` =
+  `$774B`, a valid song with four channel pointers.
+- **Songs start**: loader exits measured `no_entry 5`, `busy 0`, **`start 5`**, `stop_all 1`; the
+  interpreter is seen fetching real song bytes (`$7B57`, `$7D3E`, `$7DD9`, `$7E78`, opcodes
+  `$26/$07/$2C/$08/$31/$03/$2A/$0E`).
+- **`$D121` — not `$F9DB`** — is the channel work area (four 8-byte entries); `$F9DB` is a note-off-only
+  structure, which is why its write probe only saw zeroes.
+- Remaining question, now narrow: which call clears `$FD0A` (playback ends), and why the note values
+  the engine is handed are 0 (§10). Counters and the pointer log are in place.
+
 ## [0.2.7] - 2026-12-07
 
 `$FD17` traced to the note engine. `docs/AUDIO-EVENTS.md` §10.
