@@ -2,10 +2,11 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
-## [Unreleased]
+## [0.2.31] - 2026-12-08
 
-Two opt-in key-on traces for the YM2610's ADPCM generators, and a re-measurement of the ADPCM-A
-"driver divergence" that `docs/AUDIO-RADAR.md` §3 had left open.
+Two opt-in key-on traces for the YM2610's ADPCM generators, a re-measurement of the ADPCM-A
+"driver divergence" that `docs/AUDIO-RADAR.md` §3 had left open, and the test count the docs quote
+to match the suite.
 
 ### Added
 - **`KOF98_A_TRACE=1` / `KOF98_B_TRACE=1`** print every ADPCM-A / ADPCM-B key-on with the window it
@@ -21,6 +22,11 @@ Two opt-in key-on traces for the YM2610's ADPCM generators, and a re-measurement
   key-ons vs MAME's 0" figure there predates this measurement and is now marked historical. The MAME
   side is still unmeasured on this machine (its register tap segfaults), so this claims "well formed",
   not "matches MAME". `docs/AUDIO-RADAR.md` §7.
+
+### Docs
+- The suite has been 105 tests for a while; `README.md`, `README_zh.md` and `docs/PUBLISHING.md`
+  still quoted 91 (and the English README, 29). Corrected. The 91 in the 0.1.0 changelog entry is
+  left alone — it records what 0.1.0 shipped.
 
 ## [0.2.30] - 2026-12-08
 
