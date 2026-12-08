@@ -6,6 +6,18 @@ Dates are the day the change landed in this tree. This project ships **no game d
 
 Closing the three items that were still open. `docs/AUDIO-FIXES.md`, `docs/PICTURE-4K.md`.
 
+### Settled (the sound residue is a boot-phase lag, and that is where it stops on purpose)
+The last thing between this board and MAME on the sound side is *when* the Z80 driver does its work, and
+it is now quantified rather than described: the channel-structure initialiser that fills `$FD6C`/`$FD6E`
+(`0x1160`, reached at `0x11E0`) runs **at frames 250-300 in MAME and 400-450 here** — a ~150-frame boot
+lag — which is exactly the shape of the sound-RAM comparison (82.57 % at frame 300, 96.88 % at 1200,
+90.33 % during a match). Four explanations were eliminated by measurement: the Z80 clock (exact:
+`300 × 67,590` cycles), the 68k side (both hit `$10A786 = $18` on frame 2012), the timer period (the
+driver's own `$24/$25` give 73,656 clocks/tick ≈ 1.09 frames) and a swallowed NMI (fixing `nmi_taken`
+moved neither the lag nor the match rate; reverted). Going further needs instruction-level Z80 tracing
+on both sides, and MAME's Lua samples the PC only once per frame, so the quantified lag is the stopping
+point by decision. `docs/AUDIO-FIXES.md` §“The residue: a boot-phase lag, measured”.
+
 ### Findings (register timing: a sound-RAM diff, and what it says)
 Whole-game envelopes only say "the mixes differ". `scripts/mame-sndram-dump.lua` +
 `scripts/sndram-compare.py` compare the *driver's own* 2 KiB of RAM at a matched game state instead:

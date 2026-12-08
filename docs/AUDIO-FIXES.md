@@ -329,7 +329,7 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
   `data[0]/data[1]`, SSG on `data[2]`). All four generators *at once*, with mid-run register changes and
   key-offs, also match 24,000/24,000 — one command: `./scripts/ymfm-bit-exact.py --rom .roms-local/v1.bin`.
   The remaining difference in the full-game envelope is *not* any of the generators, and not the LFO
-  (which is now modelled too): it is the two emulators' slightly different register *timing*.
+  (which is now modelled too): it is the ~150-frame boot-phase lag above.
 
 ## ADPCM-A and ADPCM-B: the resampling decoders
 
@@ -432,8 +432,44 @@ off-by-one, `(1 << (am_sens ^ 3)) - 1` for the AM shift, and AM applied per oper
 is set. One trap: with the LFO **disabled** ymfm holds `m_lfo_am` at `$3f`, not 0, so an AM-enabled
 operator still gets that attenuation added.
 
-**Still open for full-game parity:** register *timing* differs slightly between the two emulators. Every
-sound generator on the chip (FM, SSG, ADPCM-A, ADPCM-B) and the LFO are now bit-exact against ymfm.
+**Still open for full-game parity, now measured rather than described:** see “The residue: a boot-phase
+lag, measured” below. Every sound generator on the chip (FM, SSG, ADPCM-A, ADPCM-B) and the LFO are
+bit-exact against ymfm.
+
+## The residue: a boot-phase lag, measured
+
+With the synthesis settled, the only thing left between this board and MAME on the sound side is *when*
+the Z80 driver does its work. That is now quantified instead of hand-waved, and four explanations have
+been eliminated by measurement:
+
+| candidate | verdict |
+|---|---|
+| the Z80 clock is wrong | **no** — at frame 300 we have run 20,278,259 cycles, exactly `300 × 67,590` (4 MHz / 59.18 Hz) |
+| the 68k side drifts | **no** — both emulators reach the match marker `$10A786 = $18` on the **same frame** (2012) |
+| the timer period is wrong | **no** — the driver itself writes `$24=$00`, `$25=$51`, i.e. `(1024-1) * 72 = 73,656` clocks/tick (≈1.09 frames); we use its own rate |
+| the command-port read swallows an NMI | **no** — making it clear only the latch does fix `nmi_taken` (0 → 7 within 450 frames, instead of by frame 2400) but moves neither the lag nor the match rate (90.33 % → 90.28 %); reverted |
+
+What *is* true: the driver spends longer parked. Sampling PC per frame on both sides shows MAME in its
+low main loop (`$013x-$015x`, `IFF1=1`) while ours sits at `$1A26` with interrupts disabled and then at
+`$FFFD` — an address holding `C3 FF FD` (`JP $FFFD`), the driver's own self-jump wait trap (MAME's copy
+of that byte is identical). The channel-structure initialiser that fills `$FD6C`/`$FD6E` (`0x1160`,
+reached at `0x11E0`) runs **at frames 250-300 in MAME and 400-450 here** — a ~150-frame boot lag.
+
+That lag explains the whole shape of the sound-RAM comparison (`scripts/mame-sndram-dump.lua` +
+`scripts/sndram-compare.py`, aligned on `$10A786`):
+
+| frame | identical bytes of the driver's 2 KiB |
+|---|---|
+| 300 (boot) | 82.57 % |
+| 600 | 94.97 % |
+| 1200 (attract) | **96.88 %** |
+| 2100 (match) | 90.33 % |
+
+At frame 300 the driver is simply ~150 frames behind; by frame 1200 it has caught up; a live match's
+denser command stream widens it again. Dropping it below that needs an instruction-level Z80 trace on
+both sides, and MAME's Lua can only sample the PC **once per frame** (`periodic_check` runs from
+`video_frame_update`), so per-frame PC alignment is the finest granularity available without patching
+MAME itself. The quantified statement above is where this stops on purpose.
 
 ## How to reproduce any of this
 
@@ -518,7 +554,7 @@ and “ADPCM-A and ADPCM-B” above). Linking ymfm is still not an option for th
 `cargo build --offline`), so the port is the point; the harness (`scripts/ymfm_ref.cpp` +
 `examples/ym_seq.rs`) is what makes it checkable instead of asserted.
 
-What genuinely remains: register *timing* (when a write lands relative to the sample it affects) is not
-identical to MAME's, so a full-game WAV envelope still correlates with MAME rather than matching it. The
-LFO is now implemented too — and measured, it barely moves KOF '98 (r 0.357 → 0.342), because the game
-uses low PM/AM sensitivities.
+What genuinely remains is the **boot-phase lag** measured above (~150 frames in when the Z80 driver
+reaches its channel initialiser), not any part of the synthesis; a full-game WAV envelope therefore
+correlates with MAME (r ≈ 0.36) rather than matching it. The LFO is implemented too — and measured, it
+barely moves KOF '98 (r 0.357 → 0.342), because the game uses low PM/AM sensitivities.
