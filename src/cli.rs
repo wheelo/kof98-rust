@@ -1177,7 +1177,31 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         const AUDIO_CHUNK: u64 = 4_000; // 68k clocks
         const CYCLES_PER_48K: u64 = 250; // 12 MHz / 48 kHz
         while since < FRAME_CYCLES {
-            let cycles = cpu.step(&mut mvs).map_err(|e| format!("{e}"))?;
+            let cycles = cpu.step(&mut mvs).map_err(|e| {
+                if let CpuError::Illegal { pc, .. } = e {
+                    let hist: Vec<String> =
+                        mvs.pc_history().iter().map(|p| format!("{p:#08x}")).collect();
+                    eprintln!("  last PCs: {}", hist.join(" "));
+                    let img: Vec<String> = (0..8u32)
+                        .map(|i| {
+                            let a = (pc + i * 2) as usize;
+                            let w = mvs
+                                .cart
+                                .program
+                                .get(a..a + 2)
+                                .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                                .unwrap_or(0);
+                            format!("{:06x}={:04x}", pc + i * 2, w)
+                        })
+                        .collect();
+                    eprintln!("  program image at the fault: {}", img.join(" "));
+                    let bus: Vec<String> = (0..4u32)
+                        .map(|i| format!("{:06x}={:04x}", pc + i * 2, mvs.debug_read16(pc + i * 2)))
+                        .collect();
+                    eprintln!("  board returns:  {}", bus.join(" "));
+                }
+                format!("{e}")
+            })?;
             if let Some(vram) = mvs.blank_hit.take() {
                 // The sprite blanking write: dump the whole register file so the copy's source and
                 // destination pointers (A0/A1) can be read; then watch that source with
@@ -1745,8 +1769,12 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         );
     }
     println!(
-        "protection latch: enabled={} writes={} state={}",
-        mvs.protection, mvs.prot_writes, mvs.prot_state
+        "protection latch: enabled={} writes={} state={} | p1_size={} KiB bank={}",
+        mvs.protection,
+        mvs.prot_writes,
+        mvs.prot_state,
+        mvs.cart.p1_size / 1024,
+        mvs.bank
     );
     println!(
         "audio: {frames} frames -> {} samples @ {} Hz stereo, peak {peak}, rms {rms:.1}, {non_zero} non-zero",
@@ -2680,6 +2708,21 @@ fn execute(cpu: &mut M68k, mvs: &mut Mvs, limit: u64, input: Option<&InputScript
                 }
             }
             Err(e) => {
+                // An illegal instruction almost always means the PC was sent somewhere it should not
+                // have been, so the last few fetch addresses are the useful part of the report.
+                if matches!(e, CpuError::Illegal { .. }) && !ring.is_empty() {
+                    let trace: Vec<String> = ring
+                        .iter()
+                        .rev()
+                        .take(16)
+                        .rev()
+                        .map(|p| format!("{p:#08x}"))
+                        .collect();
+                    eprintln!(
+                        "  last PCs before the illegal instruction: {}",
+                        trace.join(" ")
+                    );
+                }
                 error = Some(e);
                 break;
             }

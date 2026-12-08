@@ -635,8 +635,15 @@ impl Bus for Mvs {
                     self.cart_read_log.push(addr);
                 }
                 let a = addr & !1;
-                // The protection latch answers the header handshake before the ROM is consulted.
-                if self.protection {
+                // The protection latch answers the header handshake, and MAME installs it on the
+                // **four bytes `$00100-$00103` only** (`space.install_read_handler(0x00100, 0x00103,
+                // protection_r)`), so once the game has put it in state 1 or 2 every *other* cartridge
+                // read must still come from the ROM. Consulting it across the whole ROM range made
+                // `protection_read` return `$4e45`/`$4f2d` for every address (its `offset` argument
+                // only distinguishes `$100` from "anything else"), which destroyed execution and left
+                // KOF '98 halting on `illegal instruction 0x4f2d` — with the board answering `$4f2d`
+                // for every ROM address, exactly as the diagnostic showed.
+                if self.protection && (0x000100..=0x000103).contains(&addr) {
                     if let Some(w) = self.protection_read(a) {
                         return w;
                     }
@@ -939,6 +946,12 @@ impl Mvs {
     /// Debug poke: write one byte to work RAM or backup RAM, ignoring the backup lock. Used by
     /// `KOF98_POKE=<addr>:<val>[,...]` to reproduce the RAM values the MAME cheat files set (e.g.
     /// credits at `$D00034`) while we drive the menus.
+    /// Diagnostic read, straight through the board's own decoder: used to show what the CPU
+    /// actually fetched, which is not always what the ROM image holds.
+    pub fn debug_read16(&mut self, addr: u32) -> u16 {
+        self.read16(addr)
+    }
+
     pub fn debug_poke(&mut self, addr: u32, val: u8) {
         let addr = addr & 0x00FF_FFFF;
         if (0x100000..=0x1FFFFF).contains(&addr) {
@@ -1233,6 +1246,35 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_protection_latch_only_answers_the_header_window() {
+        // MAME installs the latch on `$00100-$00103` only. Applying it across the whole cartridge
+        // range made it answer `$4e45`/`$4f2d` for every ROM read once the game reached state 1 or 2,
+        // which sent KOF '98's PC into the weeds and stopped it on `illegal instruction 0x4f2d`.
+        let mut mvs = Mvs::new(vec![0x11; 0x100]);
+        mvs.protection = true;
+        mvs.bios_vectors = false;
+        let mut p = vec![0u8; 0x500000];
+        p[0x100] = 0x4E;
+        p[0x101] = 0x45;
+        p[0x102] = 0x4F;
+        p[0x103] = 0x2D;
+        p[0x0F6276] = 0x34;
+        p[0x0F6277] = 0xC0;
+        mvs.cart.program = p;
+        // State 2 asks the latch for the handshake words.
+        mvs.write16(0x20AAAA, 0x00F0);
+        assert_eq!(mvs.prot_state, 2);
+        assert_eq!(mvs.read16(0x000100), 0x4E45, "the latch answers $100");
+        assert_eq!(mvs.read16(0x000102), 0x4F2D, "and $102");
+        // Anywhere else in the cartridge the ROM is what is read - not the latch.
+        assert_eq!(
+            mvs.read16(0x0F6276),
+            0x34C0,
+            "a ROM word outside $100-$103 must not be replaced by the handshake"
+        );
+    }
 
     /// The presenters hand the board one 16-bit mask. Coin and start are read from the status bytes
     /// (`$320001`/`$380001`) through `pads1`, not from the direction/button word — so the mask has to be
