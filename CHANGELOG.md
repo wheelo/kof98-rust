@@ -49,6 +49,14 @@ references) names the routines:
 routines *are* reached, just later: **MAME populates `$FD6C` between frames 250 and 300, we do it
 between 400 and 450** — a boot-phase lag of roughly 150 frames, not a missing code path.
 
+The Z80 clock is not the cause. At frame 300 ours has run 20,278,259 cycles — exactly 300 × 67,590
+(4 MHz / 59.18 Hz) — and MAME spends that window in its low main loop (`$013x-$015x`, `IFF1=1`). What
+differs is *what the driver is doing*: sampling PC per frame, ours sits at `$1A26` with interrupts
+**disabled**, then at `$FFFD`. That address holds `C3 FF FD` = `JP $FFFD`, a self-jump park loop, and
+MAME's byte there is identical (`c3fdff`) — so this is the driver's own "wait" trap, not a corrupted
+stack or a runaway PC. Our driver simply **parks there for longer** while MAME's is already back in its
+main loop, so the lag is in interrupt/command delivery to the sound CPU, not in its clock rate.
+
 That reframes the whole residue: at frame 300 our driver is simply ~150 frames behind, so ~17 % of the
 sound RAM differs; by frame 1200 the two have caught up to 96.88 %, and once the match starts the
 denser command stream widens it again. Neither address has a direct `CALL`/`JP` to its routine, so entry
