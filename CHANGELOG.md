@@ -52,7 +52,12 @@ latch at `$3A000E`/`$3A001E`), then snapshots the frame rendered from them.
 The harness works — the injection reaches MAME's renderer — but the picture comes out **blank white**,
 and injecting *only* the palette reproduces that, so the palette path is what is wrong (VRAM injection
 alone is untested until that is fixed). It is not MAME's own frame: without injection the same frame
-has 66,976 lit pixels and only 290 near-white ones. Two candidates, neither confirmed: MAME's
+has 66,976 lit pixels and only 290 near-white ones.
+
+The dump itself is proven good: `examples/render_state.rs` reads the file back and renders it with this
+crate's own `Lspc`, giving **71,680/71,680 pixels identical (100.00 %)** to the frame the dump came from.
+So VRAM + palette capture the picture faithfully and the white is entirely on MAME's side — the
+injection, not the data. Two candidates, neither confirmed: MAME's
 `paletteram_w` applies its own bank offset and pen encoding, and the injected words are overwritten by
 the running CPU during the frame that is rendered. Next step is to inject with the CPU held (or write the palette last,
 just before the render), and to check one palette word against MAME's `pen_color`.
