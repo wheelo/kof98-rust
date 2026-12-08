@@ -1700,6 +1700,36 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         if !zoomed.is_empty() {
             println!("  zoomed: {}", zoomed.join(" "));
         }
+        // Tile codes vs what the sprite ROM can address: a code that reaches past the array reads as
+        // transparent, and a *systematically* wrong range is the signature of a ROM layout mistake
+        // (this is what KOF '97's broken sprite layer needs to be told apart from a game-state bug).
+        let (mut lo, mut hi) = (u32::MAX, 0u32);
+        let mut over = 0usize;
+        let capacity = (set.sprites.len() / 128) as u32;
+        for n in 0..381usize {
+            let y_control = get(0x8200 | n);
+            if y_control & 0x0040 != 0 || y_control & 0x3F == 0 {
+                continue;
+            }
+            let zoom_control = get(0x8000 | n);
+            let zoom_y = (zoom_control & 0xFF) as u8;
+            let rows = y_control & 0x3F;
+            let y = 0x200 - (y_control >> 7) as i32;
+            let _ = rows;
+            for tile in 0..0x20usize {
+                let attr = get((n << 6) | (tile * 2) + 1);
+                let code = (((attr as u32) << 12) & 0xF_0000) | get((n << 6) | (tile * 2)) as u32;
+                let _ = (y, zoom_y);
+                lo = lo.min(code);
+                hi = hi.max(code);
+                if code >= capacity {
+                    over += 1;
+                }
+            }
+        }
+        println!(
+            "  sprite tile codes: min 0x{lo:05x} max 0x{hi:05x}; ROM holds {capacity} tiles; {over} codes past the end"
+        );
     }
     println!(
         "audio: {frames} frames -> {} samples @ {} Hz stereo, peak {peak}, rms {rms:.1}, {non_zero} non-zero",
