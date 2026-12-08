@@ -75,7 +75,15 @@ value that was dumped. Restoring the LSPC pointers (`$3C0000`/`$3C0004`) after i
 game needs for its own writes, does not change the result. So: dump faithful (100 % round-trip), palette
 writes land, VRAM writes land, pointers restored — and the frame still renders 67,895 near-white pixels.
 
-The remaining suspect is the *interval* between injection and snapshot: MAME renders during the next
+A second angle was tried: render the same dump with the **independent C reference** the project
+already trusts for sprite decoding (`repo_backup/.../neogeorecomp/src/video.c`, via
+`scripts/ref-video-render.c`). It compiles against that checkout and runs, but rendering a KOF '98 dump
+gives a red backdrop with no content, while this crate's renderer draws the frame correctly from the
+same file — so the reference's expected inputs (C-ROM arrangement and/or how `lspc_vram` should be
+filled) are not matched yet. Its `color_to_argb` also predates the DAC tables, so its colours would
+differ even once the layout is right. Recorded, not guessed at.
+
+The remaining suspect for the MAME route is the *interval* between injection and snapshot: MAME renders during the next
 frame, after the game's own CPU writes, and this script cannot hold the CPU (no `machine:pause()` in the
 Lua API, and `screen:update_partial` is not exposed), so the injected state is not what gets drawn. A
 method that renders immediately after injection — or writes VRAM in the last scanline before the render
