@@ -73,12 +73,12 @@ emu.register_frame_done(function()
         main:write_u16(0x3C0002, words[i + 1])
     end
 
-    -- Palette: $400000 + 2*i, written into both banks.
-    for bank = 0, 1 do
-        main:write_u16(0x3A000E + bank * 0x10, 0) -- select bank
-        for i = 0, PAL_WORDS - 1 do
-            main:write_u16(0x400000 + 2 * i, words[VRAM_WORDS + i + 1])
-        end
+    -- Palette: select bank 0, write our 4096 visible words there, and LEAVE the latch on bank 0.
+    -- Toggling banks and leaving the latch on 1 makes the game's own palette writes land in the wrong
+    -- bank afterwards, which showed up as a blank-white frame.
+    main:write_u16(0x3A000E, 0)
+    for i = 0, PAL_WORDS - 1 do
+        main:write_u16(0x400000 + 2 * i, words[VRAM_WORDS + i + 1])
     end
 
     print(string.format("injected at frame %d (%d VRAM + %d palette words)", frame, VRAM_WORDS, PAL_WORDS))
