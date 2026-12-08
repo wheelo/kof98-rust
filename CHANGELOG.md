@@ -36,6 +36,22 @@ A timeline across the run puts the divergence in two distinct phases:
 So the residue is concentrated where the driver *initialises* structures, and after that it is call-frame
 residue from being a few instructions apart — not noise, and not a different program.
 
+Following the zeroed addresses into the M1 (`scripts/disz80.py`, plus byte searches for the absolute
+references) names the routines:
+
+| address | written at | what it is |
+|---|---|---|
+| `$FD6C` / `$FD6E` | `0x11E0` (`LD HL,($2E0E)` then `LD ($FD6C),HL`) | inside a channel-structure initialiser that starts at `0x1160`: it zeroes five 13-byte structures at `$F800` and five 14-byte ones at `$F868`, then copies a table (`IY=$2421`, `B=$0B`, `DE=$000E`) and stores the pointer |
+| `$FD1A` | `0x206F` (`DD 22 1A FD` = `LD ($FD1A),IX`) | set by the note/voice handler |
+
+`Sound::visited` answers whether our Z80 ever reaches them, and it does not: both are `false` for a
+whole run. That is exactly why those bytes are zero in our dump. Neither address has a direct
+`CALL`/`JP` to its routine, so entry is by fall-through or through the **run-time dispatch table** —
+which is the `$FD25` table that is shifted one byte in our copy. The two findings are therefore very
+likely the same root cause: a mis-built dispatch table sends the driver somewhere else, so the
+structure initialiser never runs. New probes `0x11E0` and `0x206F` are in the audio report to keep this
+visible.
+
 The most telling run is `$f9f6-$f9fc`: MAME holds `12 2a c1 51 c1 51 c1`, we hold all zeroes.
 `KOF98_SND_EVENTS=1` (now widened to `$F9FC`) shows we *do* write those bytes — always `0x00`, from
 `pc=$00e5` and `pc=$00c2`, i.e. the M1's own init/clear loop. So both sides zero the region and

@@ -1462,6 +1462,8 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             (0x0BAF, "cmd2-stop"),
             (0x0BA1, "cmd3-play"),
             (0x0F07, "play-routine"),
+            (0x11E0, "writes $FD6C"),
+            (0x206F, "writes $FD1A"),
             (0x1629, "epilogue"),
         ]
         .iter()
