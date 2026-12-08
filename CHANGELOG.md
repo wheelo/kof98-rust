@@ -66,8 +66,20 @@ Two more facts pinned down on MAME's side:
 - **Leaving the bank latch on 1 was not the cause**: forcing bank 0, writing only the 4096 visible words
   and leaving the latch there still renders 67,895 lit pixels, all near-white.
 
-So the remaining mismatch is in how MAME's renderer consumes the injected state (palette-bank / pen
-indexing across `paletteram`), not in the data or the write path. Fast iteration is available:
+So the remaining mismatch is in how MAME's renderer consumes the injected state, not in the data or
+the write path.
+
+That "not the write path" is now measured on both halves: writing 1000 VRAM words through
+`$3C0000`/`$3C0002` and reading them back gives **0 mismatches**, and `$7000` reads back as `03de`, the
+value that was dumped. Restoring the LSPC pointers (`$3C0000`/`$3C0004`) after injection, which the
+game needs for its own writes, does not change the result. So: dump faithful (100 % round-trip), palette
+writes land, VRAM writes land, pointers restored — and the frame still renders 67,895 near-white pixels.
+
+The remaining suspect is the *interval* between injection and snapshot: MAME renders during the next
+frame, after the game's own CPU writes, and this script cannot hold the CPU (no `machine:pause()` in the
+Lua API, and `screen:update_partial` is not exposed), so the injected state is not what gets drawn. A
+method that renders immediately after injection — or writes VRAM in the last scanline before the render
+— is what this needs next. Fast iteration is available:
 `examples/render_state` verifies a dump locally in a second, and `/tmp/pal2.lua`'s pattern verifies a
 palette write in a few seconds. Two candidates, neither confirmed: MAME's
 `paletteram_w` applies its own bank offset and pen encoding, and the injected words are overwritten by

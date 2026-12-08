@@ -67,18 +67,27 @@ emu.register_frame_done(function()
     end
 
     -- VRAM: address port $3C0000, data port $3C0002, increment $3C0004.
+    local saved_addr = main:read_u16(0x3C0000)
+    local saved_mod = main:read_u16(0x3C0004)
     main:write_u16(0x3C0004, 1)
     for i = 0, VRAM_WORDS - 1 do
         main:write_u16(0x3C0000, i)
         main:write_u16(0x3C0002, words[i + 1])
     end
+    -- Put the pointers back: the game keeps writing VRAM during the frame that is rendered, so
+    -- leaving `$3C0000`/`$3C0004` clobbered makes it scribble over the injected picture.
+    main:write_u16(0x3C0004, saved_mod)
+    main:write_u16(0x3C0000, saved_addr)
+    print(string.format("restored vram addr=%04x mod=%04x", saved_addr, saved_mod))
 
     -- Palette: select bank 0, write our 4096 visible words there, and LEAVE the latch on bank 0.
     -- Toggling banks and leaving the latch on 1 makes the game's own palette writes land in the wrong
     -- bank afterwards, which showed up as a blank-white frame.
-    main:write_u16(0x3A000E, 0)
-    for i = 0, PAL_WORDS - 1 do
-        main:write_u16(0x400000 + 2 * i, words[VRAM_WORDS + i + 1])
+    if os.getenv("INJECT_PAL") ~= "0" then
+        main:write_u16(0x3A000E, 0)
+        for i = 0, PAL_WORDS - 1 do
+            main:write_u16(0x400000 + 2 * i, words[VRAM_WORDS + i + 1])
+        end
     end
 
     print(string.format("injected at frame %d (%d VRAM + %d palette words)", frame, VRAM_WORDS, PAL_WORDS))
