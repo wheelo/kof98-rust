@@ -6,6 +6,31 @@ Dates are the day the change landed in this tree. This project ships **no game d
 
 Closing the three items that were still open. `docs/AUDIO-FIXES.md`, `docs/PICTURE-4K.md`.
 
+### Findings (register timing: a sound-RAM diff, and what it says)
+Whole-game envelopes only say "the mixes differ". `scripts/mame-sndram-dump.lua` +
+`scripts/sndram-compare.py` compare the *driver's own* 2 KiB of RAM at a matched game state instead:
+`$10A786` becoming `$18` marks a match starting, and both sides are dumped 100 frames later.
+
+With the same input curve **both emulators reach that marker on the same frame (2012)**, and the
+sound RAM is **1849/2048 bytes identical (90.28 %)**. The differences are:
+- one 26-byte run at `$ffc4-$ffdd` — the Z80 stack, i.e. call-frame residue from being a few
+  instructions apart;
+- 4-7 byte runs in the driver's variables (e.g. `$f9f6-$f9fc` `122ac151c151c1` vs all zeroes).
+
+So the residue is *not* a different driver program (the same bytes are identical) but a small
+phase/state difference in the sequencer's variables — which is what "register timing" has meant all
+along, now measurable byte by byte.
+
+### Findings (picture: what a frame-matched in-play comparison would need)
+Frame alignment was re-tested and ruled out as a route: over the no-input attract demo there is **no
+constant offset that aligns the two emulators** (the best mean thumbnail distance sits at the edge of a
++-400 frame search and is 3x worse than a true match). Reading MAME's VRAM from Lua is not possible
+either — `device.state` returns nil for `:spritegen`, `:palette` and `:ymsnd` because they do not
+implement `device_state_interface`, and the `machine:buffer_save()` savestate is a compressed opaque
+blob. An exact in-play comparison therefore needs a *shared forced state*, and what already works is
+content alignment on screens that hold still: KOF '97's select screen at 100.00 %, KOF '98's title at
+99.20 % (both in `docs/PICTURE-4K.md` §8).
+
 ### Fixed (ADPCM-B's `$18` data register)
 - **The `$18` dummy-read cycle is implemented** (ymfm `adpcm_b_channel::read_ram`): a write to the
   data register while the channel is *not* executing consumes two nibbles, refills from the sample
