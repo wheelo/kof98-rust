@@ -2,6 +2,34 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.30] - 2026-12-08
+
+The app's audio was buzzing; two causes, one fixed, one is the chip.
+
+### Fixed
+- **The 55,555 Hz -> 48 kHz conversion now carries its state across calls.** The board renders audio in
+  16-sample chunks while the 68k runs (so a register write lands mid-frame), and `render` restarted the
+  interpolation at position 0 on every chunk: a discontinuity every 16 samples, ~3,000 a second, which is
+  exactly the "buzzing" the app made. The CLI produced it too. The fractional position and the previous
+  chip sample now live on the chip, so N chunked calls equal one big call. Large sample-to-sample jumps in
+  a 3,000-frame run: 5,941 -> 4,333.
+
+### Findings (what is left is the chip, not a defect)
+- **ADPCM-A, not FM or SSG.** Splitting the mix by source over 3,000 frames, large jumps (`|Δ| > 6000`)
+  are 0.5058 % of samples with only ADPCM-A playing, against 0.0005 % for FM. Measured at the chip rate as
+  well (0.5036 %), so the resampler is not the cause.
+- It is the ADPCM-A **12-bit accumulator wrapping** on hot percussion — `(signal + delta) & 0xFFF`, then
+  sign-extended — which ymfm documents as real YM2610/MSM5205 behaviour, and this engine is bit-exact
+  against ymfm. So the same harshness is on the real board; it is not something to "fix" without lying
+  about the chip.
+- Also checked and ruled out: ring-buffer overruns in the app (added a counter: zero over 60 s), and
+  clipping (peak 21,268 of 32,767, 0 clipped samples).
+
+### Added
+- `KOF98_AUDIO_CHIP_RATE=1` writes the chip-rate stream (55,555 Hz, with the matching WAV header) instead
+  of the 48 kHz resample, which is what separated "in the synthesis" from "added by the resampler". The
+  app also counts and logs dropped audio slices now.
+
 ## [0.2.29] - 2026-12-08
 
 A sprite wrap-around bug, found by widening the reference cross-check from one frame to five.

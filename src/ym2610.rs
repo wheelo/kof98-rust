@@ -517,6 +517,12 @@ pub struct Ym2610 {
     /// 5-bit PM value at bits 10-14, advanced by `clock_noise_and_lfo` once per FM sample.
     lfo_counter: u32,
     lfo_am: u32,
+    /// State of the 55,555 Hz -> 48 kHz conversion, carried across `render` calls: fractional
+    /// position, the chip sample to interpolate from, and the lookahead queue.
+    rs_frac: f64,
+    rs_prev: [i32; 2],
+    rs_started: bool,
+    rs_queue: std::collections::VecDeque<[i16; 2]>,
     /// OPN write-pair latch for the `$A0-$AF` frequency registers (ymfm
     /// `opn_registers_base::write`): slot 0 is the `$A0-$A7` group, slot 1 the `$A8-$AF` group,
     /// shared by both address banks. An upper-half write only lands here.
@@ -606,6 +612,10 @@ impl Ym2610 {
             fm: [FmChannel::default(); 6],
             lfo_counter: 0,
             lfo_am: 0x3f,
+            rs_frac: 0.0,
+            rs_prev: [0, 0],
+            rs_started: false,
+            rs_queue: std::collections::VecDeque::new(),
             fm_latch: [0; 2],
             timer_a_due: None,
             timer_b_due: None,
@@ -1518,25 +1528,59 @@ impl Ym2610 {
     }
 
     /// Render `frames` stereo samples at 48 kHz from the currently programmed state.
+    ///
+    /// The 55,555 Hz -> 48 kHz conversion **carries its state across calls**: the fractional position
+    /// and the previous chip sample live on the chip. That matters because the board renders audio in
+    /// small chunks while the 68k runs (16 samples at a time, so a register write lands mid-frame) —
+    /// restarting the interpolation at position 0 on every chunk put a discontinuity every 16 samples,
+    /// i.e. ~3,000 clicks a second, and advanced the content slower than it was played. That is the
+    /// "buzzing" the app made, and the CLI produced it too.
     pub fn render(&mut self, adpcm_rom: &[u8], frames: usize, out: &mut Vec<i16>) {
-        let samples = self.render_at(adpcm_rom, frames);
-        let mut pos = 0.0f64;
         let ratio = FM_RATE as f64 / crate::audio::SAMPLE_RATE as f64;
-        let n = samples.len() / 2;
-        if n < 2 {
-            return;
-        }
-        let mut i = 0usize;
-        while pos + 1.0 < n as f64 && i < frames {
-            let a = pos as usize;
-            let frac = pos - a as f64;
-            for c in 0..2 {
-                let s0 = samples[a * 2 + c] as f64;
-                let s1 = samples[(a + 1) * 2 + c] as f64;
-                out.push((s0 + (s1 - s0) * frac) as i16);
+        if !self.rs_started {
+            self.rs_fill(adpcm_rom);
+            if self.rs_queue.is_empty() {
+                return;
             }
-            pos += ratio;
-            i += 1;
+            let first = self.rs_queue.pop_front().unwrap_or([0, 0]);
+            self.rs_prev = [first[0] as i32, first[1] as i32];
+            self.rs_started = true;
+        }
+        for _ in 0..frames {
+            if self.rs_queue.is_empty() {
+                self.rs_fill(adpcm_rom);
+                if self.rs_queue.is_empty() {
+                    break;
+                }
+            }
+            let next = self.rs_queue[0];
+            for c in 0..2 {
+                let s0 = self.rs_prev[c] as f64;
+                let s1 = next[c] as f64;
+                out.push((s0 + (s1 - s0) * self.rs_frac) as i16);
+            }
+            self.rs_frac += ratio;
+            while self.rs_frac >= 1.0 {
+                if let Some(s) = self.rs_queue.pop_front() {
+                    self.rs_prev = [s[0] as i32, s[1] as i32];
+                    self.rs_frac -= 1.0;
+                } else {
+                    self.rs_fill(adpcm_rom);
+                    if self.rs_queue.is_empty() {
+                        self.rs_frac = 0.0;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Top up the resampler's chip-sample queue in blocks, so the per-sample path does not allocate.
+    fn rs_fill(&mut self, adpcm_rom: &[u8]) {
+        const BLOCK: usize = 128;
+        let block = self.render_fm_samples(adpcm_rom, BLOCK);
+        for pair in block.chunks_exact(2) {
+            self.rs_queue.push_back([pair[0], pair[1]]);
         }
     }
 

@@ -410,6 +410,16 @@ impl Mvs {
     /// The YM2610 is register-driven, so this must be called while the Z80 keeps writing it; the
     /// `audio` command does exactly that, frame by frame.
     pub fn render_audio(&mut self, set: &crate::roms::RomSet, frames: usize) -> Vec<i16> {
+        // `KOF98_AUDIO_CHIP_RATE=1`: hand back the chip's own 55,555 Hz samples instead of the 48 kHz
+        // resample. Diagnostic: it separates noise that is in the synthesis from noise the linear
+        // resampler adds (it has no anti-alias filter).
+        if std::env::var_os("KOF98_AUDIO_CHIP_RATE").is_some() {
+            let chip = (frames as f64 * crate::ym2610::FM_RATE as f64
+                / crate::audio::SAMPLE_RATE as f64)
+                .ceil() as usize
+                + 2;
+            return self.sound.ym.render_at(&set.samples, chip);
+        }
         let mut out = Vec::with_capacity(frames * 2);
         self.sound.ym.render(&set.samples, frames, &mut out);
         out

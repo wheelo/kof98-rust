@@ -1398,10 +1398,14 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
     }
 
     let out = opts.wav.clone().ok_or("--wav <file> is required")?;
-    std::fs::write(
-        &out,
-        crate::util::Wav::encode(crate::audio::SAMPLE_RATE, 2, &pcm),
-    )
+    // The diagnostic chip-rate path produces 55,555 Hz samples, so the header must say so or the
+    // file would play back slow.
+    let wav_rate = if std::env::var_os("KOF98_AUDIO_CHIP_RATE").is_some() {
+        crate::ym2610::FM_RATE
+    } else {
+        crate::audio::SAMPLE_RATE
+    };
+    std::fs::write(&out, crate::util::Wav::encode(wav_rate, 2, &pcm))
     .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
 
     // Report what came out, so "did it make a sound?" is answered by numbers, not by hope.
