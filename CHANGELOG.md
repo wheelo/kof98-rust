@@ -2,6 +2,36 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.32] - 2026-12-08
+
+Investigating "no character voice and no move effects in a match". Two answers, both measured.
+
+### Findings
+- **In a match, nothing is missing relative to MAME.** Comparing our 48 kHz WAV against MAME's for
+  the same ROM data and the same input curve, over tenth-second RMS envelopes: the match window
+  (34–46 s) has *more* energy here (2386 vs 1340) and **0 of 200** samples show "MAME loud, ours
+  quiet"; the later window (46–66 s) favours MAME (3153 vs 2289) with still 0 such samples. All four
+  generators play: ADPCM-A key-ons *rise* after the match (222 by frame 2012, 483 by 3600), a mixer
+  probe shows total level `$3F` written, per-channel levels permitting, a non-zero 12-bit signal and
+  pan 3, and ADPCM-A peaks at 27,724 with 2.27 M live samples.
+- **The boot has 2.6 s of silence that MAME does not have.** From 4.3 s to 6.9 s (frames ~254–408) our
+  output is *exactly zero* while MAME plays at RMS 1500–3900. That is the same ~150-frame boot lag
+  measured earlier (MAME fills `$FD6C` at 250–300, we at 400–450), now shown to be audible.
+- **ADPCM-B is silent by design.** Every key-on happens with `$11` (pan) = 0 because the driver writes
+  `$C0` and then immediately `$00`; pan is read per sample, so the channel is muted. That matches ymfm
+  and the earlier finding that action 4 (ADPCM-B) is dead code in KOF '98.
+
+### Ruled out for the boot lag (all measured this round)
+- the Z80 clock (exact: 300 × 67,590 cycles at frame 300),
+- the timer (IRQs flow from frame 0; period is the driver's own),
+- NMI delivery (keeping a raised NMI across a command-port read changes nothing: same 30 silent gaps;
+  reverted),
+- the BIOS↔cartridge sound-ROM handover (only 7 switches, all before frame 600, then stable).
+
+### Added
+- `KOF98_A_TRACE` (ADPCM-A key-on start/end/level/pan), `KOF98_B_TRACE` (ADPCM-B key-on parameters and
+  every non-control register write), and an `[nmi]` line under `KOF98_SND_EVENTS` for NMI enable edges.
+
 ## [0.2.31] - 2026-12-08
 
 Two opt-in key-on traces for the YM2610's ADPCM generators, a re-measurement of the ADPCM-A

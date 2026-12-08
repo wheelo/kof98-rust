@@ -643,7 +643,16 @@ impl Z80Bus for Sound {
                 self.ym.write_with_rom(low, value, &self.samples)
             }
             0x08 => {
+                let was = self.nmi_enabled;
                 self.nmi_enabled = (port as u8) & 0x10 == 0;
+                if std::env::var_os("KOF98_SND_EVENTS").is_some() && was != self.nmi_enabled {
+                    eprintln!(
+                        "[nmi] enable {was} -> {} at z80 cycle {} (frame ~{})",
+                        self.nmi_enabled,
+                        self.z80.cycles,
+                        self.z80.cycles / 67_590
+                    );
+                }
                 self.update_nmi();
             }
             0x0C => {
