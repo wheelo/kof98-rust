@@ -195,7 +195,7 @@ app/macos/build.sh          # -> dist/macos/kof98-rust.app
 
 ## 测试纪律
 
-- `cargo test --offline` —— 91 项，覆盖 CPU 标志位、BCD、MOVEM、精灵布局（在真实 ROM 上逐像素对
+- `cargo test --offline` —— 105 项，覆盖 CPU 标志位、BCD、MOVEM、精灵布局（在真实 ROM 上逐像素对
   另一套解码器）、FIX 布局、调色板写入时机、看门狗、日历、按键位（投币/开始/select 必须出现在
   `$320001`/`$380001`）等。
 - `selftest` —— 24 项正确性检查；加 `--require-4k120` 后 28 项，含四条帧预算门禁。

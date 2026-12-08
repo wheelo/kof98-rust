@@ -257,8 +257,9 @@ portable-kof98 bench <roms> --frames 100      # median AND best, so load is visi
 The plain `selftest` (24 correctness checks) is load-independent and is the one to trust in CI; the
 frame budget is a capability measurement that belongs on an otherwise idle machine.
 
-`cargo test` is deterministic (29 unit tests: CPU flags and addressing modes, tile decoding, the
-gamma-correct resampler, palette/bus behaviour, PNG/WAV writers). `selftest` splits correctness
+`cargo test` is deterministic (105 unit tests: CPU flags and addressing modes, tile decoding, the
+gamma-correct resampler, palette/bus behaviour, PNG/WAV writers, and the YM2610's SSG/FM/ADPCM
+paths). `selftest` splits correctness
 from speed on purpose: the 24 correctness checks (ROM part sizes, ADPCM-A level and headroom, 4K
 dimensions, letterbox geometry, black bars) are always gates, while the four frame-budget lines are
 **informational** unless `--require-4k120` is passed — a busy machine would otherwise measure the
