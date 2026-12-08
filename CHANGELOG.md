@@ -2,6 +2,39 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.26] - 2026-12-08
+
+KOF '97's picture is fixed — and so is a bug that was costing **KOF '98** on MAME-layout ROM sets.
+
+### Fixed
+- **The sprite region is assembled the way MAME builds it.** MAME declares every C-ROM with
+  `ROM_LOAD16_BYTE` — `c1` into the *even* bytes of the pair's block, `c2` into the odd ones, the next
+  pair at `+0x1000000`. `roms.rs` was plain-concatenating the parts, so the sprite decoder (which
+  matches MAME's `optimize_helper` byte for byte: planes at `+0x43/+0x41/+0x42/+0x40` left and
+  `+0x03/+0x01/+0x02/+0x00` right) was reading the wrong bytes.
+
+  Measured against MAME 0.289, KOF '98 frame 1800: **14.78 % → 66.48 %** of pixels identical — 66.48 %
+  being what the Arcade Archives repack path already scored. KOF '97's sprite layer was *entirely*
+  garbage before and now draws its stage. The repack ships one already-merged `c1.bin` (`load_aca`),
+  which is why the bug hid: every earlier picture comparison used that path, so the MAME-layout
+  assembly was never pixel-verified.
+
+### Added
+- `src/bin/kof97.rs` — the KOF '97 binary. `main.rs`'s comment had promised "the KOF '97 counterpart
+  shares all of it" while no such binary existed (`Game::Kof97` was library-only), even though the
+  README quoted KOF '97 measurements.
+- `sprite_parts_are_byte_interleaved_in_pairs` — pins the byte order *and* the per-pair offset;
+  verified it fails if the interleave is replaced by a concatenation.
+- `KOF98_SPRITE_DUMP=1` now also reports min/max sprite tile code against the sprite ROM's capacity.
+
+### Findings (hypotheses killed on the way)
+- The missing sprite address mask was **not** the cause: `get_region_mask()` gives `0x7ffffff` for
+  both 64 MiB (KOF '98) and 40 MiB (KOF '97), so it cannot explain a difference between them.
+- Out-of-range tile codes are **not** the cause: KOF '97 asks for nothing past its ROM (max code
+  `0x38834` of 327 680 tiles), while KOF '98 — which rendered correctly — asks for 22 codes past its
+  own end.
+- Not a regression from 0.2.25: v0.2.24 shows the same garbage.
+
 ## [0.2.25] - 2026-12-08
 
 The picture is now compared against MAME pixel by pixel, and two real rendering bugs fell out of it.
