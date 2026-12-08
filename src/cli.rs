@@ -1063,6 +1063,25 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         .or_else(|| std::env::var("KOF98_BIOS").ok().map(PathBuf::from))
         .ok_or("--bios <dir> is required: the board must boot the system ROM to start the sound driver")?;
     let bios = crate::roms::Bios::load(&bios_path).map_err(|e| e.0)?;
+    // Say which system ROM was picked: a real `neogeo.zip` holds eight candidates (`sp-s2.sp1`,
+    // `sp-s.sp1`, `sp-e.sp1`, `sp-j2.sp1`, `sp-u2.sp1`, `sp-45.sp1`, `sp1.jipan.1024`, …) and the
+    // loader takes the first present from a priority list. Silence there means "which board am I
+    // running" is unanswerable from the output.
+    println!(
+        "system ROM: {} ({} KiB, sound program {}, zoom table {})",
+        bios.source.display(),
+        bios.program.len() / 1024,
+        if bios.sound.is_empty() {
+            "absent".to_string()
+        } else {
+            format!("{} KiB", bios.sound.len() / 1024)
+        },
+        if bios.l0.is_empty() {
+            "absent".to_string()
+        } else {
+            format!("{} KiB", bios.l0.len() / 1024)
+        }
+    );
     mvs.set_l0(bios.l0.clone());
     mvs.set_bios(bios.program, bios.fix.clone());
     mvs.set_sound_roms(set.sound_program.clone(), bios.sound.clone());
@@ -1179,8 +1198,11 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         while since < FRAME_CYCLES {
             let cycles = cpu.step(&mut mvs).map_err(|e| {
                 if let CpuError::Illegal { pc, .. } = e {
-                    let hist: Vec<String> =
-                        mvs.pc_history().iter().map(|p| format!("{p:#08x}")).collect();
+                    let hist: Vec<String> = mvs
+                        .pc_history()
+                        .iter()
+                        .map(|p| format!("{p:#08x}"))
+                        .collect();
                     eprintln!("  last PCs: {}", hist.join(" "));
                     let img: Vec<String> = (0..8u32)
                         .map(|i| {

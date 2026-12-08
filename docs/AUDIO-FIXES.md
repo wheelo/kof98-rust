@@ -305,7 +305,11 @@ post-round song starts. See `docs/AUDIO-EVENTS.md` §19.
   enter the match at ~frame 2040 (`$10A786` = `$18`; not sensitive to button-hold length).
 
   Freshly measured after the ADPCM and SSG ports: **r = 0.357 at zero lag**
-  (`scripts/audio-envelope-compare.py`). Both sides peak at the same place (MAME 23,778, ours 22,390 of
+  (`scripts/audio-envelope-compare.py`). **0.362 when both sides run the same ROM data** — our earlier
+  runs fed our emulator the Arcade Archives repack and MAME the extracted `kof98.zip`, and those two
+  sets ship *different* sample data (verified byte-wise), so the comparison was slightly
+  apples-to-oranges; running ours from the extracted set too moves r by 0.005, i.e. the residue was
+  never a ROM-data artefact. Both sides peak at the same place (MAME 23,778, ours 22,390 of
   32,767) and **neither clips**, so this is not a level/gain error — MAME's *density* is higher
   (RMS 3,157 vs 2,472) and it grows over the run (per-3 s RMS 2,700 → 5,200 at 78 s) while ours stays
   flat at ≈2,300–2,600. Per-source solo runs say all four generators are active throughout (FM goes
