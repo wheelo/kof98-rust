@@ -2,6 +2,34 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.27] - 2026-12-08
+
+The extracted `kof98.zip` set no longer halts, and the cause was one line of address decoding.
+
+### Fixed
+- **The KOF '98 protection latch answers only `$00100-$00103`.** MAME installs it on four bytes
+  (`space.install_read_handler(0x00100, 0x00103, protection_r)`); we consulted it across the whole
+  cartridge range. `protection_read` only distinguishes `$100` from "anything else", so once the game
+  put the latch in state 1 or 2 the board returned `$4e45`/`$4f2d` for **every** ROM read instead of
+  code, which sent the PC into the weeds and stopped the run with
+  `illegal instruction 0x4f2d at 0x000f6276`.
+
+  Now the extracted set runs 6,000 frames clean, reaches a live match (`timer`, `energy`) and keys all
+  four sound generators. `protection latch: enabled=true writes=4 state=2` confirms the game really does
+  use the latch. The Arcade Archives repack path is unchanged (byte-identical frame, same audio).
+
+### Added
+- `KOF98_DUMP_PROGRAM=<path>` on `verify` writes the processed program image, and the audio report
+  prints `protection latch: enabled/writes/state | p1_size bank`. Together with the PC history and the
+  word at the fault, these are what located the bug; the audio path also now dumps the last PCs and
+  "board returns" on an illegal instruction.
+
+### Findings (four hypotheses eliminated first, by measurement)
+The address mask (identical `0x7ffffff` for 64 MiB and 40 MiB), out-of-range tile codes (KOF '97 asks
+for none, KOF '98 asks for 22 past its end and renders), decryption / `p1_size` / P2 banking (the
+processed program images from both sets are byte-identical), and "the latch is never written" (that
+check ran on the crashing run, which aborted before printing its state - the state was in fact 2).
+
 ## [0.2.26] - 2026-12-08
 
 KOF '97's picture is fixed — and so is a bug that was costing **KOF '98** on MAME-layout ROM sets.
