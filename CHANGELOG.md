@@ -42,6 +42,10 @@ Four landmarks in the same dump, for whoever picks this up (MAME first, then our
 The one-byte shift in the command table is the sharpest of the four: it is what a table filled by a
 different write order or length looks like, not a different program.
 
+That table is **computed at run time**, not copied: neither the sequence at `$FD25` nor the
+`53 16 3a 16 3c 06` fragment it is missing appears anywhere in `242-m1.m1` or `sm1.sm1`. So the next
+step for this residue is a Z80-level trace of the M1's table-building loop, not a ROM diff.
+
 ### Findings (picture: what a frame-matched in-play comparison would need)
 Frame alignment was re-tested and ruled out as a route: over the no-input attract demo there is **no
 constant offset that aligns the two emulators** (the best mean thumbnail distance sits at the edge of a
