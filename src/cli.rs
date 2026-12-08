@@ -1717,12 +1717,19 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
         for w in mvs.visible_palette().iter().take(4096) {
             bytes.extend_from_slice(&w.to_le_bytes());
         }
+        // The two pieces of render-time state that are not in VRAM or the palette: the sprite
+        // auto-animation counter (it substitutes into tile codes) and whether animation is off. A
+        // cross-renderer comparison is only meaningful if both sides use the same counter.
+        bytes.extend_from_slice(&(mvs.anim_counter as u16).to_le_bytes());
+        bytes.extend_from_slice(&(mvs.anim_disabled as u16).to_le_bytes());
         std::fs::write(&path, &bytes).map_err(|e| format!("cannot write {path}: {e}"))?;
         println!(
-            "wrote {} ({} VRAM words + 4096 palette words, palette bank {})",
+            "wrote {} ({} VRAM + 4096 palette words, bank {}, anim counter {}, disabled {})",
             path,
             mvs.vram.len(),
-            mvs.palette_bank
+            mvs.palette_bank,
+            mvs.anim_counter,
+            mvs.anim_disabled
         );
     }
     // `KOF98_FIX_DUMP=1`: print the FIX tile map (one line per non-empty row) and which S-ROM the

@@ -369,6 +369,12 @@ impl Lspc {
             if (0x140..=0x1F0).contains(&x) {
                 continue;
             }
+            // `x > 0x1F0` wraps around to the left edge (MAME's `draw_sprites` has a separate wrap
+            // branch for it): the first `0x200 - x` pixels are dropped and drawing continues from
+            // screen column 0. Mapping x to a negative column lets the callers' `0..SCREEN_W` check
+            // do exactly that, instead of clipping the sprite away entirely - which is what it used
+            // to do, and it cost 27 pixels on two frames of the reference cross-check.
+            let x = if x > 0x1F0 { x - 0x200 } else { x };
 
             let sprite_line = (line as i32 - y) & 0x1FF;
             let mut zoom_line = (sprite_line & 0xFF) as usize;
@@ -933,6 +939,38 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 0x200);
+    }
+
+    #[test]
+    fn a_sprite_past_x_1f0_wraps_to_the_left_edge() {
+        // MAME's `draw_sprites` has a separate wrap branch: for `x > 0x1f0` the first
+        // `0x200 - x` pixels are dropped and drawing continues from screen column 0. Clipping such a
+        // sprite away instead cost 27 pixels on two frames of the reference cross-check.
+        let mut vram = vec![0u16; VRAM_WORDS];
+        let n = 1usize;
+        // x = 0x1FA -> the first 6 of 16 pixels fall off the right edge, the other 10 draw at 0..9.
+        vram[0x8200 | n] = (((0x200 - (VBEND as i32 + 1)) as u16) << 7) | 0x0001;
+        vram[0x8000 | n] = 0x0FFF; // no zoom, 1:1
+        vram[0x8400 | n] = 0x1FA << 7;
+        vram[(n << 6) | 0] = 0x0000;
+        vram[(n << 6) | 1] = 0x0000;
+        let sprite_rom = vec![0xFFu8; 128 * 2];
+        let mut palette = vec![0u16; 16 * 16];
+        palette[15] = 0x7FFF;
+        let mut lspc = Lspc::new();
+        lspc.set_zoom_rom(&[]);
+        let frame = lspc.render(&vram, &palette, &[], &sprite_rom);
+
+        let lit = [0, 0, 0, 255];
+        // Column 0 comes from the 7th source pixel, which exists - the sprite is not clipped away.
+        assert_ne!(
+            frame.get(0, 1),
+            lit,
+            "a sprite at x=0x1FA must wrap onto the left edge, not vanish"
+        );
+        // Ten of the sixteen pixels land on screen (0..=9), the rest wrap past 0x1FF and are dropped.
+        let on_screen = (0..320).filter(|&x| frame.get(x, 1) != lit).count();
+        assert_eq!(on_screen, 10, "0x200 - 0x1FA = 6 pixels are dropped, 10 remain");
     }
 
     #[test]

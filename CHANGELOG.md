@@ -2,6 +2,27 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.29] - 2026-12-08
+
+A sprite wrap-around bug, found by widening the reference cross-check from one frame to five.
+
+### Fixed
+- **Sprites at `x > 0x1F0` wrap to the left edge.** MAME's `draw_sprites` has a separate wrap branch:
+  for `x > 0x1f0` the first `0x200 - x` pixels are dropped and drawing continues from screen column 0.
+  We clipped such a sprite away entirely, which cost 27 pixels on two of five frames.
+
+### Added
+- The dump now also carries the two pieces of render-time state that are not in VRAM or the palette —
+  the sprite auto-animation counter and the animation-off flag — so a cross-renderer comparison can be
+  exact when animation is running.
+- `a_sprite_past_x_1f0_wraps_to_the_left_edge`, verified to fail (with "a sprite at x=0x1FA must wrap
+  onto the left edge, not vanish") when the wrap is removed.
+
+### Verified
+- Five frames spanning title, select, `BATTLE IN` and match — 1200, 1800, 2100, 2400, 3000 — now render
+  **71,680/71,680 = 100.00 %** identical between this crate and the independent C reference
+  (`scripts/ref-video-render.c`). Before the fix, frames 2400 and 3000 were 99.96 %.
+
 ## [0.2.28] - 2026-12-08
 
 Closing the three items that were still open. `docs/AUDIO-FIXES.md`, `docs/PICTURE-4K.md`.

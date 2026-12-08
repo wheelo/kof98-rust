@@ -46,6 +46,12 @@ int main(int argc, char **argv) {
     uint8_t *sfix = slurp("/tmp/rom98/sfix.sfix", &sfn);
     uint8_t *zoom = slurp("/tmp/rom98/000-lo.lo", &zn);
     if (video_load(crom, cn, fix, fn, sfix, zoom, 0) != 0) { fprintf(stderr, "video_load failed\n"); return 1; }
+    /* Trailing render-time state from the dump: auto-animation counter (it substitutes into tile
+       codes) and the disable flag. Without these a frame with animation on cannot match. */
+    if (dn >= (0x10000 + 0x1000 + 2) * 2) {
+        lspc_anim_counter = (uint8_t)(dump[(0x10000 + 0x1000) * 2] | (dump[(0x10000 + 0x1000) * 2 + 1] << 8));
+    }
+    video_set_fix_bios(0); /* the cartridge's S-ROM, not the BIOS font (the reference defaults to 1) */
     pal_select_bank(0);
     for (int i = 0; i < 0x1000; i++) {
         uint16_t w = dump[(0x10000 + i) * 2] | (dump[(0x10000 + i) * 2 + 1] << 8);

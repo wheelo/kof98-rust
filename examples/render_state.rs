@@ -32,10 +32,17 @@ fn main() {
     );
     let vram = &words[..VRAM_WORDS];
     let palette = &words[VRAM_WORDS..VRAM_WORDS + 4096];
+    // Trailing render-time state (see `KOF98_DUMP_VRAM`): auto-animation counter and disable flag.
+    let (anim_counter, anim_disabled) = if words.len() >= VRAM_WORDS + 4098 {
+        (words[VRAM_WORDS + 4096] as u8, words[VRAM_WORDS + 4097] != 0)
+    } else {
+        (0, false)
+    };
     let fix = std::fs::read(&args[3]).expect("fix rom");
     let sprites = std::fs::read(&args[4]).expect("sprite rom");
 
-    let lspc = Lspc::new();
+    let mut lspc = Lspc::new();
+    lspc.set_animation(anim_counter, anim_disabled);
     let frame = lspc.render(vram, palette, &fix, &sprites);
     let mut f = std::fs::File::create(&args[2]).expect("out");
     f.write_all(&Png::encode(frame.width, frame.height, &frame.rgba))
