@@ -2,6 +2,26 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [Unreleased]
+
+Two opt-in key-on traces for the YM2610's ADPCM generators, and a re-measurement of the ADPCM-A
+"driver divergence" that `docs/AUDIO-RADAR.md` §3 had left open.
+
+### Added
+- **`KOF98_A_TRACE=1` / `KOF98_B_TRACE=1`** print every ADPCM-A / ADPCM-B key-on with the window it
+  will play: channel, key-on number, `start`/`end` (as V-ROM byte offsets), the per-channel level and
+  pan, and the chip tick. `[b]` also dumps each non-control ADPCM-B register write. Both are silent
+  unless the variable is set, like the existing `KOF98_YM_TRACE`.
+
+### Findings
+- **The 270 ADPCM-A key-ons in the reference run are all well formed.** Dumping them shows
+  `start < end` every time (1,536 … 34,560 bytes), a non-zero level, pan 1-3 (never the silent 0), no
+  channel keyed twice in one tick, and a shortest re-trigger of 256 ticks. That is a percussion part,
+  not the spurious retriggering `docs/AUDIO-RADAR.md` §3 attributed to a driver divergence; the "32
+  key-ons vs MAME's 0" figure there predates this measurement and is now marked historical. The MAME
+  side is still unmeasured on this machine (its register tap segfaults), so this claims "well formed",
+  not "matches MAME". `docs/AUDIO-RADAR.md` §7.
+
 ## [0.2.30] - 2026-12-08
 
 The app's audio was buzzing; two causes, one fixed, one is the chip.
