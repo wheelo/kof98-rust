@@ -1084,7 +1084,11 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
     );
     mvs.set_l0(bios.l0.clone());
     mvs.set_bios(bios.program, bios.fix.clone());
-    mvs.set_sound_roms(set.sound_program.clone(), bios.sound.clone());
+    mvs.set_sound_roms(
+        set.sound_program.clone(),
+        bios.sound.clone(),
+        set.samples.clone(),
+    );
     let mut cpu = M68k::new();
     cpu.reset(&mut mvs);
 
@@ -1941,7 +1945,11 @@ fn cmd_hd_check(args: &[String], game: Game) -> Result<(), String> {
         let bios = crate::roms::Bios::load(&p).map_err(|e| e.0)?;
         mvs.set_l0(bios.l0.clone());
         mvs.set_bios(bios.program, bios.fix.clone());
-        mvs.set_sound_roms(set.sound_program.clone(), bios.sound.clone());
+        mvs.set_sound_roms(
+        set.sound_program.clone(),
+        bios.sound.clone(),
+        set.samples.clone(),
+    );
     }
     let mut cpu = M68k::new();
     cpu.reset(&mut mvs);
@@ -2235,7 +2243,11 @@ fn cmd_run(args: &[String], game: Game) -> Result<(), String> {
             if bios.sound.is_empty() {
                 eprintln!("note: the set has no sm1.sm1 (BIOS sound program); the Z80 starts on the cartridge's M1");
             }
-            mvs.set_sound_roms(set.sound_program.clone(), bios.sound.clone());
+            mvs.set_sound_roms(
+        set.sound_program.clone(),
+        bios.sound.clone(),
+        set.samples.clone(),
+    );
             let (which, len, first) = mvs.sound.rom_debug();
             eprintln!("Z80 runs {which} ({len} bytes), first bytes {first:02x?}");
             // With a system ROM the board starts in it, exactly as the hardware does.

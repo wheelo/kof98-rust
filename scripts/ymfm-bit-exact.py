@@ -207,6 +207,30 @@ def adpcm_b(delta_lo, delta_hi, control=0x80, start=0x0000, end=0x0020,
     return lines
 
 
+def adpcm_b_dummy_read(writes, repeat):
+    """Exercise ADPCM-B's `$18` data register, whose side effect is a `read_ram()` cycle (ymfm). A
+    write to it does nothing while the channel is playing, so the sequence keys on, plays, then
+    *stops* (`$10 = $01` clears the execute bit) and writes `$18` — that is the branch that consumes
+    nibbles and refills from the sample ROM."""
+    lines = []
+    lines += low(0x12, 0x00) + low(0x13, 0x00)
+    lines += low(0x14, 0x20) + low(0x15, 0x00)
+    lines += low(0x19, 0x00) + low(0x1A, 0x30)
+    lines += low(0x1B, 0xC0) + low(0x11, 0xC0)
+    lines += low(0x10, 0x80)                      # execute
+    lines += ["g 3000"]
+    lines += low(0x10, 0x01)                      # reset: execute cleared
+    for v in writes:
+        lines += low(0x18, v)
+    lines += ["g 6000"]
+    if repeat:
+        lines += low(0x10, 0x01)
+        for v in writes:
+            lines += low(0x18, v)
+        lines += ["g 6000"]
+    return lines
+
+
 def all_four(with_ssg):
     """FM (two low-bank channels + one high-bank) + ADPCM-A (two) + ADPCM-B, with mid-run changes.
 
@@ -340,6 +364,8 @@ def main():
         ok &= run("adpcm-b-pan-left-then-stop",
                   adpcm_b(0xFF, 0x7F, pan=0x80, mid=low(0x10, 0x01) + ["g 2000"]))
         ok &= run("adpcm-b-level-0", adpcm_b(0x00, 0x10, level=0x00))
+        ok &= run("adpcm-b-dollar-18-dummy-read", adpcm_b_dummy_read([0x00, 0x55, 0xAA], False))
+        ok &= run("adpcm-b-dollar-18-repeat", adpcm_b_dummy_read([0xFF, 0x11], True))
         ok &= run("adpcm-b-restart",
                   adpcm_b(0x00, 0x40, end=0x0002)
                   + low(0x12, 0x08) + low(0x13, 0x00) + low(0x14, 0x0A) + low(0x15, 0x00)

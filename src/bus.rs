@@ -387,9 +387,10 @@ impl Mvs {
 
     /// Give the board both sound programs: the cartridge's `M1` and the BIOS's `sm1.sm1` (the one
     /// the Z80 runs at power-on; the boot code switches to the cartridge's later).
-    pub fn set_sound_roms(&mut self, m1: Vec<u8>, sm1: Vec<u8>) {
+    pub fn set_sound_roms(&mut self, m1: Vec<u8>, sm1: Vec<u8>, samples: Vec<u8>) {
         self.sound = crate::sound::Sound::new(m1);
         self.sound.set_bios_sound(sm1);
+        self.sound.set_samples(samples);
     }
 
     /// Give the board its system ROM. `sfix` is the BIOS fix ROM (optional).

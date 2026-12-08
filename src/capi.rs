@@ -204,7 +204,7 @@ impl Kof98 {
             }
         }
         // Always give the board both programs: the cartridge M1 and (when a system ROM was found) sm1.
-        mvs.set_sound_roms(set.sound_program.clone(), bios_sound);
+        mvs.set_sound_roms(set.sound_program.clone(), bios_sound, set.samples.clone());
         if !bios_loaded {
             log_line("no system ROM found (KOF98_BIOS, or a bios/ folder beside the ROMs):                       the board cannot start the game; showing cartridge art and the audio self-test");
         }

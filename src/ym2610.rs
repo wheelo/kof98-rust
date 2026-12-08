@@ -176,9 +176,49 @@ impl AdpcmB {
         }
         let addr = self.address.unwrap_or(0) as usize;
         let data = rom.get(addr).copied().unwrap_or(0);
+        self.append_buffer_byte(data);
+        // ymfm mirrors the byte into the `cpudata` register (`m_regs.write(0x08, data)`), which is
+        // what the dummy-read path below pads its buffer with.
+        self.regs[0x08] = data;
+        self.advance_address()
+    }
+
+    /// ymfm `append_buffer_byte`: push eight more bits onto the left-justified nibble buffer.
+    fn append_buffer_byte(&mut self, data: u8) {
         self.buffer |= (data as u32) << (24 - 4 * self.nibbles);
         self.nibbles += 2;
-        self.advance_address()
+    }
+
+    /// ymfm `adpcm_b_channel::read_ram`: the "dummy read" a write to `$18` triggers in external,
+    /// non-record mode. It consumes two nibbles and refills from the sample ROM, tracking the
+    /// `DRAIN` flag for the tail of a segment. Returns the consumed byte for completeness (the
+    /// YM2610 does not expose it).
+    fn read_ram(&mut self, rom: &[u8]) -> u32 {
+        if self.address.is_none() {
+            self.set_status(0, Self::INTERNAL_DRAIN);
+            while self.nibbles < 4 {
+                let cpudata = self.regs[0x08];
+                self.append_buffer_byte(cpudata);
+            }
+        }
+        let result = self.consume_nibbles(2);
+        self.set_status(Self::STATUS_BRDY, 0);
+        if self.status & Self::INTERNAL_DRAIN != 0 {
+            if self.nibbles == 0 {
+                self.set_status(Self::STATUS_EOS, Self::INTERNAL_DRAIN);
+                if self.regs[0x00] & 0x10 != 0 {
+                    let cpudata = self.regs[0x08];
+                    self.append_buffer_byte(cpudata);
+                    self.address = Some(self.start() << 8);
+                    self.request_data(rom);
+                } else {
+                    self.address = None;
+                }
+            }
+        } else if self.request_data(rom) {
+            self.set_status(Self::INTERNAL_DRAIN, 0);
+        }
+        result
     }
 
     /// ymfm `consume_nibbles`: take `count` nibbles off the front of the buffer.
@@ -195,8 +235,18 @@ impl AdpcmB {
     /// `read_ram()` cycle that consumes two nibbles and advances the address — which is how a driver
     /// can prime the decoder. That path is not modelled: KOF '98 never writes `$18` (its bank-0 `$08`
     /// writes are the SSG volumes), and an unexercised port is worse than an honest gap.
-    fn write(&mut self, reg: usize, value: u8) {
+    /// ymfm `adpcm_b_channel::write`. The control register (`$10`) is handled below; `$18` (the data
+    /// register) has a side effect in external, non-record mode — a `read_ram()` cycle that consumes
+    /// two nibbles and advances the address, which is how a driver primes the decoder. The YM2610
+    /// forces external on and recording off, so that is the only reachable branch here.
+    fn write(&mut self, reg: usize, value: u8, rom: &[u8]) {
         self.regs[reg & 0x0F] = value;
+        if reg & 0x0F == 0x08 {
+            if self.regs[0x00] & 0x80 == 0 {
+                self.read_ram(rom);
+            }
+            return;
+        }
         if reg & 0x0F == 0x00 {
             if self.regs[0x00] & 0x01 != 0 {
                 // Reset flag: stops playback and holds the output, but keeps PLAYING visible.
@@ -582,7 +632,10 @@ impl Ym2610 {
         self.addr[bank & 1]
     }
 
-    pub fn write(&mut self, port: u8, value: u8) {
+    /// Register write with the sample ROM available. ADPCM-B's `$18` data register has a side effect
+    /// that reads the ROM (ymfm `adpcm_b_channel::read_ram`), so the write path needs it; callers that
+    /// have no ROM (unit tests) can use [`write`], which passes an empty slice.
+    pub fn write_with_rom(&mut self, port: u8, value: u8, adpcm_rom: &[u8]) {
         let chip = ((port >> 1) & 1) as usize;
         if port & 1 == 0 {
             self.addr[chip] = value;
@@ -618,14 +671,19 @@ impl Ym2610 {
         self.busy_until = self.now + 96;
         self.reg_writes[chip][reg] += 1;
         if chip == 0 {
-            self.write_low_bank(reg, value);
+            self.write_low_bank(reg, value, adpcm_rom);
         } else {
             self.write_high_bank(reg, value);
         }
     }
 
+    /// Register write without a sample ROM (unit tests, and any caller that does not play samples).
+    pub fn write(&mut self, port: u8, value: u8) {
+        self.write_with_rom(port, value, &[]);
+    }
+
     /// Lower bank (ports 0/1): SSG at `$00-$0D`, ADPCM-B at `$10-$1B`, FM elsewhere.
-    fn write_low_bank(&mut self, reg: usize, value: u8) {
+    fn write_low_bank(&mut self, reg: usize, value: u8, adpcm_rom: &[u8]) {
         match reg {
             0x00..=0x0D => {
                 self.stats.ssg += 1;
@@ -633,7 +691,7 @@ impl Ym2610 {
             }
             0x10..=0x1B => {
                 self.stats.adpcm_b += 1;
-                self.write_adpcm_b(reg & 0x0F, value)
+                self.write_adpcm_b(reg & 0x0F, value, adpcm_rom)
             }
             0x27 => {
                 // OPNA timer control, matching ymfm `fm_engine_base::engine_mode_write`:
@@ -1041,7 +1099,7 @@ impl Ym2610 {
 
     /// ADPCM-B control/data writes. `$10` (internal `$00`) is the control word; the YM2610 forces
     /// `data | $20 & ~$40` on it (ymfm `ym2610::write_data`): external-ROM mode on, recording off.
-    fn write_adpcm_b(&mut self, reg: usize, value: u8) {
+    fn write_adpcm_b(&mut self, reg: usize, value: u8, rom: &[u8]) {
         let value = if reg == 0x00 {
             (value | 0x20) & !0x40
         } else {
@@ -1055,7 +1113,7 @@ impl Ym2610 {
             }
         }
         self.stats.adpcm_b_keyons += (reg == 0x00 && value & 0x80 != 0 && value & 0x01 == 0) as u64;
-        self.adpcm_b.write(reg, value);
+        self.adpcm_b.write(reg, value, rom);
     }
 
     // ---------------------------------------------------------------- FM registers

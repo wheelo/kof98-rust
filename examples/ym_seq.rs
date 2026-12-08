@@ -32,7 +32,8 @@ fn main() {
             Some("w") => {
                 let off: u8 = it.next().unwrap().parse().unwrap();
                 let data = parse_u8(it.next().unwrap());
-                chip.write(off, data);
+                // With the ROM: ADPCM-B's `$18` data register reads it as a side effect.
+                chip.write_with_rom(off, data, &adpcm_rom);
             }
             Some("g") => {
                 let n: usize = it.next().unwrap().parse().unwrap();

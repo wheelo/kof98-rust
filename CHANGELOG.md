@@ -2,6 +2,22 @@
 
 Dates are the day the change landed in this tree. This project ships **no game data**, ever.
 
+## [0.2.28] - 2026-12-08
+
+Closing the three items that were still open. `docs/AUDIO-FIXES.md`, `docs/PICTURE-4K.md`.
+
+### Fixed (ADPCM-B's `$18` data register)
+- **The `$18` dummy-read cycle is implemented** (ymfm `adpcm_b_channel::read_ram`): a write to the
+  data register while the channel is *not* executing consumes two nibbles, refills from the sample
+  ROM, and tracks the `DRAIN`/`EOS` flags for the tail of a segment — including the repeat branch that
+  re-latches the start address. `request_data` now also mirrors the byte into `cpudata` (`$08`), which
+  is what that path pads its buffer with.
+- The write path needs the sample ROM for this, so it is threaded there: `Sound` holds the ADPCM ROM
+  (`set_sound_roms` takes it), `Ym2610::write_with_rom(port, value, rom)` is the entry point, and the
+  plain `write(port, value)` delegates with an empty slice so unit tests are unaffected.
+- Verified against ymfm: two new harness cases (`adpcm-b-dollar-18-dummy-read`,
+  `adpcm-b-dollar-18-repeat`) match **sample for sample, max abs diff 0** — 18,000 and 30,000 samples.
+
 ## [0.2.27] - 2026-12-08
 
 The extracted `kof98.zip` set no longer halts, and the cause was one line of address decoding.

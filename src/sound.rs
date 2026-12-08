@@ -28,6 +28,10 @@ pub struct Sound {
     m1: Vec<u8>,
     /// The BIOS's own sound program (`sm1.sm1`), which the Z80 runs at power-on.
     sm1: Vec<u8>,
+    /// The ADPCM sample ROM. ADPCM-B's `$18` data register reads it as a side effect (a "dummy
+    /// read" cycle), so the write path needs it; `Sound` holds it rather than threading it through
+    /// every `run` call.
+    samples: Vec<u8>,
     /// Which of the two the Z80 sees; a system-latch bit switches it.
     pub use_bios_sound: bool,
     banks: [u32; 4],
@@ -117,6 +121,7 @@ impl Sound {
             z80: Z80::new(),
             ram: vec![0; 0x800],
             m1,
+            samples: Vec::new(),
             sm1: Vec::new(),
             use_bios_sound: true,
             // The power-on banks the hardware starts with.
@@ -167,6 +172,11 @@ impl Sound {
     }
 
     /// Give the board the BIOS's sound program (run at power-on in place of the cartridge's M1).
+    /// Give the board the ADPCM sample ROM (`V1`..). Only the `$18` dummy-read path needs it.
+    pub fn set_samples(&mut self, samples: Vec<u8>) {
+        self.samples = samples;
+    }
+
     pub fn set_bios_sound(&mut self, sm1: Vec<u8>) {
         self.sm1 = sm1;
         // Power-on state, as on the board: the system latch's fix/Z80 ROM bit starts at 0, which
@@ -630,7 +640,7 @@ impl Z80Bus for Sound {
                         _ => {}
                     }
                 }
-                self.ym.write(low, value)
+                self.ym.write_with_rom(low, value, &self.samples)
             }
             0x08 => {
                 self.nmi_enabled = (port as u8) & 0x10 == 0;
