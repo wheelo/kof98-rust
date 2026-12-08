@@ -65,6 +65,18 @@ the clock, the timer period, or the NMI count is out of line, so the next instru
 per-instruction comparison of the driver's boot path against MAME's PC samples — that is a bigger probe
 than anything here.
 
+One hypothesis was tested and **rejected by measurement**: the driver is parked in a DI'd `JP $FFFD`,
+which only an NMI can leave, and by frame 300 the 68k had sent two commands with `nmi_enabled=true`
+yet `nmi_taken=0` — so a swallow was plausible. Making the command-port read clear only the command
+latch (and not a Z80 NMI already raised) does fix `nmi_taken` (0 → 7 within 450 frames instead of by
+frame 2400), but it does **not** move the boot lag, and the sound-RAM match is neutral to slightly
+worse (frame 2100: 90.33 % → 90.28 %). So that read is not losing anything the driver needs, and the
+change was reverted rather than shipped.
+
+Also established: MAME's Lua can only sample the Z80 **once per frame** (`emulator_info::periodic_check`
+runs from `video_frame_update`), so a true per-instruction comparison against MAME is not possible —
+per-frame PC alignment is the finest granularity available.
+
 That reframes the whole residue: at frame 300 our driver is simply ~150 frames behind, so ~17 % of the
 sound RAM differs; by frame 1200 the two have caught up to 96.88 %, and once the match starts the
 denser command stream widens it again. Neither address has a direct `CALL`/`JP` to its routine, so entry
