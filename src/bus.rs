@@ -146,6 +146,9 @@ pub struct Mvs {
     pub protection: bool,
     /// 0 = no handshake requested, 1 after a $0090 write, 2 after $00F0.
     pub prot_state: u8,
+    /// How many times the cartridge protection latch was written (`$20aaaa`). Diagnostic: the
+    /// encrypted KOF '98 program probes it, the decrypted repack does not.
+    pub prot_writes: u64,
     /// Level-held interrupt state, MAME `neogeo.cpp`: VBlank (IRQ1), display-position (IRQ2) and the
     /// power-on IRQ3. A pending flag stays set until the 68k writes `$3C000C` to acknowledge it, so an
     /// interrupt raised while the mask blocks delivery is not lost.
@@ -252,6 +255,7 @@ impl Mvs {
             cart_banked_reads: 0,
             last_bank_write: 0,
             protection: false,
+            prot_writes: 0,
             prot_state: 0,
             vblank_pending: false,
             raster_pending: false,
@@ -534,6 +538,7 @@ impl Mvs {
         ) || (addr & 1 == 1 && (0x300000..=0x31FFFF).contains(&addr) && addr & 0x80 == 0)
     }
     fn protection_write(&mut self, value: u16) {
+        self.prot_writes += 1;
         match value {
             0x0090 => self.prot_state = 1,
             0x00F0 => self.prot_state = 2,
@@ -835,9 +840,9 @@ impl Bus for Mvs {
 
     fn write16(&mut self, addr: u32, value: u16) {
         let addr = addr & 0x00FF_FFFF; // see read16: the bus is 24 bits wide
-        // The sound queue holds **16-bit entries**: the enqueue stores a word at `$10D940 + index`
-        // and the M1's `$7A46` drains it a byte at a time, so each entry is a command plus a
-        // parameter.
+                                       // The sound queue holds **16-bit entries**: the enqueue stores a word at `$10D940 + index`
+                                       // and the M1's `$7A46` drains it a byte at a time, so each entry is a command plus a
+                                       // parameter.
         if (0x10D938..=0x10D94F).contains(&addr) && std::env::var_os("KOF98_CMD_TRACE").is_some() {
             // The return address on the 68k stack names the routine that enqueued the entry.
             let sp = self.cpu_sp as usize;

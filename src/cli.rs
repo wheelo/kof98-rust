@@ -281,6 +281,19 @@ fn cmd_verify(args: &[String], game: Game) -> Result<(), String> {
     let (roms, _) = flags(args)?;
     let set = load(&roms, game)?;
     print!("{}", set.report());
+    // `KOF98_DUMP_PROGRAM=<path>`: write the *processed* program image (word-swapped, and decrypted
+    // when the cartridge carries the protection). Comparing it between the two ROM layouts is the
+    // only direct check of `decrypt_kof98`, which is behind the KOF '98 halt on the MAME set.
+    if let Ok(path) = std::env::var("KOF98_DUMP_PROGRAM") {
+        std::fs::write(&path, &set.program).map_err(|e| format!("cannot write {path}: {e}"))?;
+        println!(
+            "\nwrote {} ({} bytes; fixed bank {} KiB, protection {})",
+            path,
+            set.program.len(),
+            set.p1_size / 1024,
+            set.protection
+        );
+    }
     println!(
         "\nAll parts present and correctly sized. The CRC-32s above can be compared with MAME's\n\
          software list entry for {} (e.g. the {}-m1.m1 CRC), which is how this project states\n\
@@ -1731,6 +1744,10 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             "  sprite tile codes: min 0x{lo:05x} max 0x{hi:05x}; ROM holds {capacity} tiles; {over} codes past the end"
         );
     }
+    println!(
+        "protection latch: enabled={} writes={} state={}",
+        mvs.protection, mvs.prot_writes, mvs.prot_state
+    );
     println!(
         "audio: {frames} frames -> {} samples @ {} Hz stereo, peak {peak}, rms {rms:.1}, {non_zero} non-zero",
         pcm.len() / 2,
