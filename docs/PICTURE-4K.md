@@ -203,6 +203,18 @@ The remaining 575 pixels are exactly **rows 152-159, columns 96-207**: one FIX t
 the script looked for `1 Player Start` in `:edge:joy:JOY1` when START lives on its own port
 (`:edge:joy:START`), and `table.insert(t, nil)` fails silently, so MAME never got the start press.
 
+### A second cartridge, and a perfect match
+
+KOF '97 is a genuinely different data set (6 C-ROMs totalling 40 MiB instead of 8 x 8 MiB, different
+stages, different palette use), and it is the case that exposed the sprite-assembly bug above. Running
+the same comparison on its **character-select screen** — ~30 sprite portraits, FIX text (`MODE SELECT`,
+`TIME`, `ADVANCED`) and the logo background, the densest composition in either game — gives
+**71,680 / 71,680 pixels byte-identical (100.00 %)**, MAME f5240 against our f4840. Neighbouring frames
+score 99.39 %, which is the animation phase.
+
+So the video pipeline is not merely "close" on one game's title screen: on a second cartridge's
+sprite- and text-heavy screen it is exact.
+
 **Align on game state, not on frame number.** `$10A786` is the in-match marker and both runs walk the
 same sequence (`00 -> 18 -> 1a`), with ours about 60 frames earlier. On the `BATTLE IN …` screen, region
 by region:
