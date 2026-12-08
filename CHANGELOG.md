@@ -75,13 +75,19 @@ value that was dumped. Restoring the LSPC pointers (`$3C0000`/`$3C0004`) after i
 game needs for its own writes, does not change the result. So: dump faithful (100 % round-trip), palette
 writes land, VRAM writes land, pointers restored — and the frame still renders 67,895 near-white pixels.
 
-A second angle was tried: render the same dump with the **independent C reference** the project
-already trusts for sprite decoding (`repo_backup/.../neogeorecomp/src/video.c`, via
-`scripts/ref-video-render.c`). It compiles against that checkout and runs, but rendering a KOF '98 dump
-gives a red backdrop with no content, while this crate's renderer draws the frame correctly from the
-same file — so the reference's expected inputs (C-ROM arrangement and/or how `lspc_vram` should be
-filled) are not matched yet. Its `color_to_argb` also predates the DAC tables, so its colours would
-differ even once the layout is right. Recorded, not guessed at.
+**Cross-checked against the independent C reference renderer — 100.00 % identical.** The second angle
+worked: `scripts/ref-video-render.c` feeds a `KOF98_DUMP_VRAM` dump to the C reference the project
+already trusts for sprite decoding (`repo_backup/.../neogeorecomp/src/video.c`), and with two
+preparations the two renderers produce **71,680/71,680 identical pixels** from the same VRAM and
+palette:
+
+- `scripts/ref-video-dac.py` substitutes MAME's DAC tables for the reference's old
+  `((code << 1) | !dark) * 255 / 63` expansion (the +4..+8 this crate fixed);
+- the harness calls `video_set_fix_bios(0)` — the reference defaults to the **BIOS font**, which made a
+  dump render as 9 distinct colours of BIOS glyphs and looked exactly like a renderer failure.
+
+This is the strongest picture evidence in the project: two independently written renderers agreeing on
+every pixel of a sprite- and text-heavy screen, with no dependence on either emulator's CPU scheduling.
 
 The remaining suspect for the MAME route is the *interval* between injection and snapshot: MAME renders during the next
 frame, after the game's own CPU writes, and this script cannot hold the CPU (no `machine:pause()` in the

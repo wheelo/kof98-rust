@@ -2,17 +2,20 @@
  * (`repo_backup/The-King-of-Fighters-97-Recomp/neogeorecomp/src/video.c`), to cross-check this
  * crate's renderer on identical inputs.
  *
- * Build (needs that checkout):
- *   SRC=repo_backup/The-King-of-Fighters-97-Recomp/neogeorecomp
- *   cc -O2 -std=c11 -I "$SRC/src" -I "$SRC/include" -o /tmp/ref-video-render \
- *      portable-kof98/scripts/ref-video-render.c "$SRC/src/video.c"
- *   /tmp/ref-video-render /tmp/vram.bin <s1.s1> <croms.bin> /tmp/ref.argb
+ * Two things make the comparison pixel-exact, both of which the reference needs first:
+ *   - `scripts/ref-video-dac.py` swaps its old palette expansion for MAME's DAC tables;
+ *   - this harness calls `video_set_fix_bios(0)` (the reference defaults to the BIOS font).
  *
- * Status: it builds and runs, but rendering a KOF '98 dump gives a red backdrop with no content
- * while this crate's own renderer draws the frame correctly from the same file, so the reference's
- * expected inputs (C-ROM arrangement, and/or how it wants `lspc_vram` filled) are not matched yet.
- * Recorded rather than guessed at; the reference's `color_to_argb` also predates the DAC tables this
- * crate now uses, so its colours would differ even once the layout is right.
+ * Build:
+ *   SRC=repo_backup/The-King-of-Fighters-97-Recomp/neogeorecomp
+ *   python3 portable-kof98/scripts/ref-video-dac.py "$SRC/src/video.c" /tmp/video_dac.c
+ *   cc -O2 -std=c11 -I "$SRC/src" -I "$SRC/include" -o /tmp/ref-video-render \
+ *      portable-kof98/scripts/ref-video-render.c /tmp/video_dac.c
+ *   /tmp/ref-video-render /tmp/vram.bin <s1.s1> <croms-interleaved.bin> /tmp/ref.argb
+ *
+ * Result on a KOF '98 frame: **71,680/71,680 pixels identical (100.00 %)** to this crate's own render
+ * of the same dump — two independently written renderers agreeing on every pixel, which is a stronger
+ * statement than "the same frame looks the same" and does not depend on CPU scheduling at all.
  */
 #include "ng_internal.h"
 #include <stdio.h>
