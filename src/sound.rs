@@ -526,7 +526,7 @@ impl Z80Bus for Sound {
             // `KOF98_SND_EVENTS`: who initialises the channel structs at `$F9DB` (5 bytes each)?
             // `$1DB0` is the only symbolic reference in the ROM, so a write probe is the short way
             // to the routine that should load a song into them.
-            if (0xF9DB..=0xF9F3).contains(&addr) && std::env::var_os("KOF98_SND_EVENTS").is_some() {
+            if (0xF9DB..=0xF9FC).contains(&addr) && std::env::var_os("KOF98_SND_EVENTS").is_some() {
                 let pc = self.step_pc;
                 eprintln!("  [chw] ${addr:04x} = {value:#04x} pc=${pc:04x}");
             }

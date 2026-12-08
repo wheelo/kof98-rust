@@ -21,6 +21,15 @@ So the residue is *not* a different driver program (the same bytes are identical
 phase/state difference in the sequencer's variables — which is what "register timing" has meant all
 along, now measurable byte by byte.
 
+A one-frame offset was ruled out: dumping our RAM at `marker+98 .. marker+102` moves the match rate
+by 0.1 % (90.28 → 90.38 %), so the difference is stable, not a lag.
+
+The most telling run is `$f9f6-$f9fc`: MAME holds `12 2a c1 51 c1 51 c1`, we hold all zeroes.
+`KOF98_SND_EVENTS=1` (now widened to `$F9FC`) shows we *do* write those bytes — always `0x00`, from
+`pc=$00e5` and `pc=$00c2`, i.e. the M1's own init/clear loop. So both sides zero the region and
+MAME's driver later fills it from a routine we never reach: a missing code path rather than a
+different value, which is a precise lead for the next pass.
+
 ### Findings (picture: what a frame-matched in-play comparison would need)
 Frame alignment was re-tested and ruled out as a route: over the no-input attract demo there is **no
 constant offset that aligns the two emulators** (the best mean thumbnail distance sits at the edge of a
