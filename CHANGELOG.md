@@ -30,6 +30,18 @@ The most telling run is `$f9f6-$f9fc`: MAME holds `12 2a c1 51 c1 51 c1`, we hol
 MAME's driver later fills it from a routine we never reach: a missing code path rather than a
 different value, which is a precise lead for the next pass.
 
+Four landmarks in the same dump, for whoever picks this up (MAME first, then ours):
+
+| address | MAME | ours |
+|---|---|---|
+| `$FD25` NMI command table | `07 09 09 20 28 09 09 20 23 16 33 71 … 0a 2c 09 09 53 16 3a 16 3c 06 …` | `… 09 09 16 3a 16 3c 06 09 09 16 34` — the same sequence, **shifted one byte** in that stretch (MAME has a leading `53`, ours ends `34`) |
+| `$FD89` BGM pointers | `71 00 67 00 … 5a 00 24 00` | `8c 00 24 00 … 5a 00 08 00` |
+| `$FD0A` song flags | `00 01 ec ff 00 ff ff 00` | `00 01 ec ff 00 00 00 00` (missing `ff ff`) |
+| `$FD17` note register | `0a` | `02` |
+
+The one-byte shift in the command table is the sharpest of the four: it is what a table filled by a
+different write order or length looks like, not a different program.
+
 ### Findings (picture: what a frame-matched in-play comparison would need)
 Frame alignment was re-tested and ruled out as a route: over the no-input attract demo there is **no
 constant offset that aligns the two emulators** (the best mean thumbnail distance sits at the edge of a
