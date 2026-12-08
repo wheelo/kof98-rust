@@ -57,6 +57,14 @@ MAME's byte there is identical (`c3fdff`) — so this is the driver's own "wait"
 stack or a runaway PC. Our driver simply **parks there for longer** while MAME's is already back in its
 main loop, so the lag is in interrupt/command delivery to the sound CPU, not in its clock rate.
 
+The timer is not obviously wrong either: by frame 300 we have taken `irq_taken=1300` and
+`nmi_taken=0`, and the driver itself sets timer A to `$24=$00`, `$25=$51`, i.e.
+`(1024 - 1) * 72 = 73,656` Z80 clocks per tick — about 1.09 frames, which is the driver's own chosen
+rate (the higher early count comes from the power-on 4096 period before `$25` is written). Nothing in
+the clock, the timer period, or the NMI count is out of line, so the next instrument needed is a
+per-instruction comparison of the driver's boot path against MAME's PC samples — that is a bigger probe
+than anything here.
+
 That reframes the whole residue: at frame 300 our driver is simply ~150 frames behind, so ~17 % of the
 sound RAM differs; by frame 1200 the two have caught up to 96.88 %, and once the match starts the
 denser command stream widens it again. Neither address has a direct `CALL`/`JP` to its routine, so entry
