@@ -1703,6 +1703,26 @@ fn cmd_audio(args: &[String], game: Game) -> Result<(), String> {
             }
         }
     }
+    // `KOF98_DUMP_VRAM=<path>`: write the board's VRAM (65536 u16 LE) followed by the *visible*
+    // palette (4096 u16 LE), so another emulator can be given the same renderer inputs. Comparing
+    // two emulators' *screens* at the same frame can never be exact (their CPUs diverge); comparing
+    // their renderers on identical VRAM/palette can.
+    if let Ok(path) = std::env::var("KOF98_DUMP_VRAM") {
+        let mut bytes = Vec::with_capacity((mvs.vram.len() + 4096) * 2);
+        for w in mvs.vram.iter() {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        for w in mvs.visible_palette().iter().take(4096) {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).map_err(|e| format!("cannot write {path}: {e}"))?;
+        println!(
+            "wrote {} ({} VRAM words + 4096 palette words, palette bank {})",
+            path,
+            mvs.vram.len(),
+            mvs.palette_bank
+        );
+    }
     // `KOF98_FIX_DUMP=1`: print the FIX tile map (one line per non-empty row) and which S-ROM the
     // layer is reading. "The text is missing" is either "the game never wrote it" (tile code 0) or
     // "we are reading the wrong glyph ROM" (a code that does not exist there renders blank); the

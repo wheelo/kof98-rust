@@ -42,6 +42,20 @@ Four landmarks in the same dump, for whoever picks this up (MAME first, then our
 The one-byte shift in the command table is the sharpest of the four: it is what a table filled by a
 different write order or length looks like, not a different program.
 
+### Findings (picture: the state-injection attempt, and where it stops)
+A stronger in-play test than content alignment is to give *both renderers the same inputs*:
+`KOF98_DUMP_VRAM=<path>` writes the board's 65536 VRAM words plus the 4096 visible palette words, and
+`scripts/mame-inject-vram.lua` writes them into MAME through the same ports the game uses
+(`$3C0000`/`$3C0002` for VRAM, `$400000+2i` for palette, bank selected by the address-decoded system
+latch at `$3A000E`/`$3A001E`), then snapshots the frame rendered from them.
+
+The harness works — the injection reaches MAME's renderer — but the picture comes out **blank white**,
+and injecting *only* the palette reproduces that, so the palette path is what is wrong (VRAM injection
+alone is untested until that is fixed). Two candidates, neither confirmed: MAME's `paletteram_w`
+applies its own bank offset and pen encoding, and the injected words are overwritten by the running CPU
+during the frame that is rendered. Next step is to inject with the CPU held (or write the palette last,
+just before the render), and to check one palette word against MAME's `pen_color`.
+
 That table is **computed at run time**, not copied: neither the sequence at `$FD25` nor the
 `53 16 3a 16 3c 06` fragment it is missing appears anywhere in `242-m1.m1` or `sm1.sm1`. So the next
 step for this residue is a Z80-level trace of the M1's table-building loop, not a ROM diff.
