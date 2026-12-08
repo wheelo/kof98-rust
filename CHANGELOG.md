@@ -24,6 +24,18 @@ along, now measurable byte by byte.
 A one-frame offset was ruled out: dumping our RAM at `marker+98 .. marker+102` moves the match rate
 by 0.1 % (90.28 → 90.38 %), so the difference is stable, not a lag.
 
+A timeline across the run puts the divergence in two distinct phases:
+
+| frame | identical | character of the differences |
+|---|---|---|
+| 300 (boot) | 82.57 % | mostly **MAME has data, we have zeros** (`$fd1a`, `$fa22-$fa28`, `$fd6c-$fd77`, `$fac0-$fac4`) — tables our driver never fills |
+| 600 | 94.97 % | |
+| 1200 (attract) | **96.88 %** | mostly the Z80 **stack** (`$ffc4-$fff8`) plus 1-2 byte variables |
+| 2100 (match) | 90.33 % | the busier command stream widens it again |
+
+So the residue is concentrated where the driver *initialises* structures, and after that it is call-frame
+residue from being a few instructions apart — not noise, and not a different program.
+
 The most telling run is `$f9f6-$f9fc`: MAME holds `12 2a c1 51 c1 51 c1`, we hold all zeroes.
 `KOF98_SND_EVENTS=1` (now widened to `$F9FC`) shows we *do* write those bytes — always `0x00`, from
 `pc=$00e5` and `pc=$00c2`, i.e. the M1's own init/clear loop. So both sides zero the region and
